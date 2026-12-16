@@ -1,4 +1,6 @@
+import { watchDialogs } from './page-context'
 import { app, BrowserWindow, WebContentsView, type WebContents } from 'electron'
+import { tabShortcut } from './tab-shortcuts'
 import { getTargetId } from './cdp'
 import { classifyWindowOpen } from './window-open'
 import type { Identity, ChildWindowState } from './identity'
@@ -10,6 +12,7 @@ type Tab = {
   targetId: string | null
   lastUsed: number
   suspended: boolean
+  failure?: { url: string; code: string }
 }
 type Popup = { window: BrowserWindow; targetId: string | null; opener: string }
 const activation = new Set(['mouseDown', 'mouseUp', 'keyDown', 'char', 'touchStart'])
@@ -27,6 +30,7 @@ export class TabWorkspace {
   private readonly tabs = new Map<string, Tab>()
   private readonly popups = new Map<number, Popup>()
   private active?: Tab
+  private closedUrls: string[] = []
   private readonly timer = setInterval(() => this.freezeIdle(), 30_000)
   private bounds = { x: 0, y: 0, width: 0, height: 0 }
 
@@ -36,6 +40,8 @@ export class TabWorkspace {
     private readonly partition: string,
     private readonly hooks: {
       changed(): void
+      focusAddress(): void
+      favorite(): void
       blocker(): boolean
       blocked(url: string): void
       busy(): boolean
@@ -51,6 +57,79 @@ export class TabWorkspace {
     return this.active?.targetId ?? null
   }
 
+  get failure(): Tab['failure'] {
+    return this.active?.failure
+  }
+  get canReopen(): boolean {
+    return this.closedUrls.length > 0
+  }
+  reopen(): void {
+    const url = this.closedUrls.pop()
+    if (url) void this.create(url).catch(() => undefined)
+  }
+  reload(hard = false): void {
+    const wc = this.current
+    if (!wc) return
+    if (this.failure) {
+      void wc.loadURL(this.failure.url).catch(() => undefined)
+    } else if (hard) wc.reloadIgnoringCache()
+    else wc.reload()
+  }
+  bindShortcuts(wc: WebContents): void {
+    wc.on('before-input-event', (event, input) => {
+      if (this.win.isDestroyed() || !wc.isFocused() || !this.active) return
+      const command = tabShortcut(input)
+      if (command === undefined) return
+      event.preventDefault()
+      if (input.isAutoRepeat && command !== 'next' && command !== 'previous') return
+      const current = this.current
+      if (!current) return
+      const ids = [...this.tabs.keys()]
+      const index = ids.indexOf(this.active.tabId)
+      switch (command) {
+        case 'address':
+          return this.hooks.focusAddress()
+        case 'new':
+          this.newTab()
+          return
+        case 'reopen':
+          this.reopen()
+          return
+        case 'close':
+          if (ids.length === 1) this.win.close()
+          else this.close(ids[index])
+          return
+        case 'next':
+          this.activate(ids[(index + 1) % ids.length])
+          return
+        case 'previous':
+          this.activate(ids[(index + ids.length - 1) % ids.length])
+          return
+        case 'back':
+          if (current.navigationHistory.canGoBack()) current.navigationHistory.goBack()
+          return
+        case 'forward':
+          if (current.navigationHistory.canGoForward()) current.navigationHistory.goForward()
+          return
+        case 'reload':
+        case 'refresh':
+          this.reload(command === 'refresh')
+          return
+        case 'favorite':
+          this.hooks.favorite()
+          return
+        default: {
+          const id = command === 9 ? ids.at(-1) : ids[command - 1]
+          if (id) this.activate(id)
+        }
+      }
+    })
+  }
+  newTab(): void {
+    void this.create(this.identity.homeUrl).catch(() => undefined)
+    this.hooks.focusAddress()
+  }
+
   private state(tab: Tab): TabState {
     const wc = tab.view.webContents
     return {
@@ -59,6 +138,7 @@ export class TabWorkspace {
       title: wc.getTitle(),
       url: wc.getURL(),
       active: tab === this.active,
+      loading: wc.isLoadingMainFrame(),
       suspended: tab.suspended
     }
   }
@@ -169,6 +249,20 @@ export class TabWorkspace {
       }
       this.hooks.changed()
     })
+    this.bindShortcuts(wc)
+    wc.on('did-start-navigation', (details) => {
+      if (details.isMainFrame && !details.isSameDocument) tab.failure = undefined
+    })
+    wc.on('did-fail-load', (_e, code, description, url, main) => {
+      if (!main || code === -3 || !/^https?:/i.test(url)) return
+      tab.failure = { url, code: description || String(code) }
+      this.hooks.changed()
+    })
+    wc.on('render-process-gone', () => {
+      if (wc.isDestroyed()) return
+      tab.failure = { url: wc.getURL() || url, code: 'RENDERER_EXIT' }
+      this.hooks.changed()
+    })
     this.policy(wc)
     this.watch(wc, this.win, tab.tabId)
     this.win.contentView.addChildView(view)
@@ -213,6 +307,11 @@ export class TabWorkspace {
     const order = [...this.tabs.keys()]
     const index = order.indexOf(tab.tabId)
     if (this.active === tab) this.activate(order[index + 1] ?? order[index - 1])
+    const url = tab.failure?.url || tab.view.webContents.getURL()
+    if (/^https?:/i.test(url)) {
+      this.closedUrls.push(url)
+      if (this.closedUrls.length > 10) this.closedUrls.shift()
+    }
     this.tabs.delete(tab.tabId)
     for (const popup of this.livePopups())
       if (popup.opener === tab.tabId && !popup.window.isDestroyed()) popup.window.destroy()
@@ -223,6 +322,7 @@ export class TabWorkspace {
   }
 
   private watch(wc: WebContents, parent: BrowserWindow, opener: string): void {
+    void watchDialogs(wc).catch(() => undefined)
     // Activation belongs to this particular view. A click in tab A must not unblock tab B.
     let activatedAt = 0
     wc.on('input-event', (_e, input) => {
@@ -337,9 +437,10 @@ export class TabWorkspace {
     clearInterval(this.timer)
     this.active = undefined
     for (const popup of this.livePopups()) if (!popup.window.isDestroyed()) popup.window.destroy()
-    for (const tab of this.tabs.values())
-      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
+    const remaining = [...this.tabs.values()]
     this.tabs.clear()
+    for (const tab of remaining)
+      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
     this.popups.clear()
   }
 }

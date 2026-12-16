@@ -2,7 +2,7 @@
 // JSON-RPC over stdio. Keep stdout exclusively for newline-delimited MCP frames.
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
-import { createClient, catalog, version } from './client.mjs'
+import { createClient, catalog, diagnostic, version } from './client.mjs'
 
 const tools = catalog.map(({ name, description, inputSchema }) => ({
   name,
@@ -32,7 +32,7 @@ async function handle({ id, method, params }) {
           capabilities: { tools: {} },
           serverInfo: { name: 'personae', version },
           instructions:
-            'Start with list_identities. Use a stable identity ID and optional target. Pair @eN with snapshotId. Release sessions after use.'
+            'Check connectivity with doctor, then list_identities. Use a stable identity ID and optional target. Pair @eN with snapshotId. Release sessions after use.'
         }
       })
     }
@@ -51,8 +51,12 @@ async function handle({ id, method, params }) {
             : { type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data) }
         return send(id, { result: { content: [block] } })
       } catch (err) {
+        const { error, hint } = diagnostic(err)
         return send(id, {
-          result: { content: [{ type: 'text', text: err.message }], isError: true }
+          result: {
+            content: [{ type: 'text', text: hint ? error + '\n' + hint : error }],
+            isError: true
+          }
         })
       }
     }

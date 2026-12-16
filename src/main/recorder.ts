@@ -1,10 +1,11 @@
 import { dialog, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
 import { identityManager } from './identity'
 import { recordingPage } from './recording-page'
 import {
+  validate,
   cleanStartUrl,
   cleanStep,
   listSkills,
@@ -19,7 +20,7 @@ const captures = new Map<
   string,
   { skill: Skill; stop: () => void; active: boolean; reason: string }
 >()
-const running = new Set<string>()
+const running = new Map<string, { step: number; total: number; stopped: boolean }>()
 let notifyEnd: ((id: string) => void) | undefined
 
 export function onRecordingEnd(callback: (id: string) => void): void {
@@ -112,7 +113,8 @@ async function replay(
   guard: () => void
 ): Promise<ReplayResult> {
   if (isRecording(id) || running.has(id)) throw Error('RECORDER_BUSY')
-  running.add(id)
+  const progress = { step: 0, total: 0, stopped: false }
+  running.set(id, progress)
   try {
     const skill = await readSkill(args.skillId)
     const page = identityManager.page(id)
@@ -121,6 +123,7 @@ async function replay(
       throw Error('INVALID_STEP')
     const params = (args.params ?? {}) as Record<string, string>
     const remaining = skill.steps.slice(from - 1)
+    progress.total = skill.steps.length
     for (const { param } of remaining) {
       if (
         param &&
@@ -163,13 +166,21 @@ async function replay(
     })
     if (response !== 1) return { ok: false, completed: 0, reason: 'CANCELLED' }
     guard()
+    if (progress.stopped) return { ok: false, completed: 0, reason: 'CANCELLED' }
+    if (page.isDestroyed() || page !== identityManager.page(id))
+      return { ok: false, completed: 0, failedAt: from, reason: 'TAB_CHANGED' }
     if (from === 1 && page.getURL() !== skill.startUrl) await page.loadURL(skill.startUrl)
     let completed = 0
     for (const step of remaining) {
+      progress.step = from + completed
       let reason = step.action === 'manual' ? 'MANUAL_STEP' : 'WAIT'
       const deadline = Date.now() + 5000
       while (reason === 'WAIT' && Date.now() < deadline) {
         guard()
+        if (progress.stopped) {
+          reason = 'STOPPED'
+          break
+        }
         if (page.isDestroyed() || page !== identityManager.page(id)) {
           reason = 'TAB_CHANGED'
           break
@@ -213,8 +224,33 @@ export async function recorderCommand(
     case 'record_start':
       await start(id)
       return { active: true }
+    case 'record_inspect': {
+      const step = cleanStep(args.step as RecordedStep)
+      if (step.action === 'manual') return 'MANUAL_STEP'
+      const page = identityManager.page(id)
+      return pageScript(page, { step, value: '', inspect: true })
+    }
+    case 'record_import': {
+      const result = await dialog.showOpenDialog({
+        properties: ['openFile'],
+        filters: [{ name: 'Personae JSON', extensions: ['json'] }]
+      })
+      if (result.canceled) return null
+      const filename = result.filePaths[0]
+      const info = await stat(filename)
+      if (!info.isFile() || info.size > 1024 * 1024) throw Error('INVALID_SKILL')
+      const input = JSON.parse(await readFile(filename, 'utf8'))
+      return { ...validate({ ...input, skillId: randomUUID() }), skillId: '' }
+    }
+    case 'record_halt': {
+      const progress = running.get(id)
+      if (progress) progress.stopped = true
+      return { stopped: !!progress }
+    }
     case 'record_status':
       return {
+        progress: running.get(id),
+        preview: current?.skill.steps.slice(-4),
         active: !!current?.active,
         count: current?.skill.steps.length ?? 0,
         reason: current?.reason,
@@ -236,11 +272,17 @@ export async function recorderCommand(
       return { deleted: true }
     case 'record_export': {
       const skill = await readSkill(args.skillId)
+      const json = args.format === 'json'
       const { filePath, canceled } = await dialog.showSaveDialog({
-        defaultPath: 'SKILL.md',
-        filters: [{ name: 'Markdown', extensions: ['md'] }]
+        defaultPath: json ? 'personae-skill.json' : 'SKILL.md',
+        filters: json
+          ? [{ name: 'Personae JSON', extensions: ['json'] }]
+          : [{ name: 'Markdown', extensions: ['md'] }]
       })
-      if (!canceled && filePath) await writeFile(filePath, markdown(skill), { mode: 0o600 })
+      if (!canceled && filePath)
+        await writeFile(filePath, json ? JSON.stringify(skill, null, 2) : markdown(skill), {
+          mode: 0o600
+        })
       return { saved: !canceled }
     }
     case 'list_skills':

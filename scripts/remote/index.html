@@ -23,7 +23,7 @@
         margin-bottom: 4px;
       }
       h1 span {
-        color: #5b9cff;
+        color: #52ddc5;
       }
       p {
         color: #aab4c8;
@@ -42,6 +42,7 @@
       }
       button {
         cursor: pointer;
+        touch-action: manipulation;
       }
       button:disabled {
         opacity: 0.5;
@@ -52,7 +53,9 @@
         margin-bottom: 10px;
       }
       #pair {
-        background: #235db4;
+        background: #52ddc5;
+        color: #082c28;
+        font-weight: 650;
       }
       #status {
         color: #2dd4a0;
@@ -81,6 +84,39 @@
       }
       pre:empty {
         display: none;
+      }
+      button:active {
+        background: #244840;
+      }
+      :focus-visible {
+        outline: 2px solid #52ddc5;
+        outline-offset: 2px;
+      }
+      #stop {
+        color: #ff939b;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          color-scheme: light;
+          background: #f6f8fa;
+          color: #172333;
+        }
+        p {
+          color: #3a4c60;
+        }
+        h1 span,
+        #status {
+          color: #086b60;
+        }
+        input,
+        button,
+        pre {
+          background: white;
+          border-color: #cbd6df;
+        }
+        #stop {
+          color: #a2253d;
+        }
       }
     </style>
     <script type="module" src="./controller.mjs"></script>

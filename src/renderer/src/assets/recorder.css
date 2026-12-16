@@ -97,3 +97,133 @@
   color: var(--warn);
   margin: 10px 0 0;
 }
+
+.rec[open] {
+  width: min(710px, 94vw);
+  max-height: min(88vh, 840px);
+  padding: 0 24px 22px;
+  margin: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  line-height: 1.55;
+  font-size: 14px;
+}
+.rec header small {
+  margin: 0;
+  color: var(--acc);
+  font-size: 12px;
+  max-width: 45ch;
+}
+.rec h3 {
+  font-size: 17px;
+}
+.rec p {
+  font-size: 13px;
+  margin: 8px 0 14px;
+}
+.rec code {
+  white-space: normal;
+  font-size: 12px;
+}
+.rec footer {
+  position: sticky;
+  bottom: -22px;
+  padding: 14px 0 18px;
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.rec section.rec-tour {
+  padding: 20px;
+  background: linear-gradient(115deg, var(--tint), var(--panel-2));
+  border: 1px solid var(--line);
+}
+.rec-tour ol,
+.rec-tour li,
+.rec-tools,
+.rec-share > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rec-tour ol {
+  margin: 14px 0;
+  padding: 0;
+  gap: 12px 22px;
+}
+.rec-tour li {
+  font-size: 13px;
+}
+.rec-tour li span {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  color: var(--acc);
+  border-radius: 50%;
+  font: 12px var(--mono);
+}
+.rec-tools {
+  justify-content: space-between;
+  margin: 16px 0 10px;
+}
+.rec-tools h3 {
+  margin: 0;
+}
+.rec .rec-empty {
+  padding: 20px 0 0;
+  text-align: center;
+}
+.rec input[type='search'] {
+  margin-bottom: 14px;
+}
+.rec .rec-current {
+  color: var(--acc);
+}
+.rec-step small {
+  margin: 2px 0;
+}
+.rec summary {
+  cursor: pointer;
+}
+.rec summary:hover {
+  color: var(--acc);
+}
+.rec-share > div {
+  margin: 10px 0 0;
+}
+.rec progress {
+  width: 100%;
+  accent-color: var(--acc);
+  height: 7px;
+}
+.rec-plan {
+  margin-top: 12px;
+  background: var(--panel-2);
+  border-radius: 9px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.rec .rec-notice {
+  background: var(--panel-2);
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rec[open] {
+    animation: rec-appear 0.16s ease-out;
+  }
+  @keyframes rec-appear {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}

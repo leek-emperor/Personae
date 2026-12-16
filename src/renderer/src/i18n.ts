@@ -70,11 +70,10 @@ const zh = {
   installedUpdated: '已更新配置',
   installedUnchanged: '已是最新配置',
   backupNote: '（原文件已备份）',
-  restartCodex: ' — 重启 codex 生效',
+  restartCodex: ' — 重启 Codex 生效',
   installFailed: (e: string) => `失败：${e}`,
   selfServeTitle: '让 agent 自己接入',
-  selfServeHint:
-    '把下面这段整段发给 Codex 或 Claude Code。按照提示完成配置，重启客户端并验证连接。',
+  selfServeHint: '把下面这段发给 Codex 或 Claude Code。按照提示完成配置，重启客户端并验证连接。',
   copyPrompt: '复制这段 prompt',
   copiedGoPaste: '已复制，去粘给 agent',
   detailsSummary: '接入细节与手工配置内容',
@@ -181,7 +180,7 @@ const en: Dict = {
   installedUpdated: 'Config updated',
   installedUnchanged: 'Already up to date',
   backupNote: ' (original backed up)',
-  restartCodex: ' — restart codex to apply',
+  restartCodex: ' — restart Codex to apply',
   installFailed: (e: string) => `Failed: ${e}`,
   selfServeTitle: 'Let the agent connect itself',
   selfServeHint:
@@ -243,7 +242,7 @@ const STORAGE_KEY = 'personae.lang'
  * 只认用户显式选过的值，不做系统语言探测 —— 这是个面向英文开发者社区的
  * 开源项目，英文是它的默认语言。按系统语言自动切会让中文环境的开发者
  * 拿到和 README、issue、文档都不一致的界面，也让项目截图随机器而变。
- * 想要中文点一下右上角就行，选择会被记住。
+ * 用户可以在右上角选择语言，选择会被记住。
  */
 export function detectLang(): Lang {
   try {

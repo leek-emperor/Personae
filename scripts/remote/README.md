@@ -15,3 +15,7 @@ The server binds 127.0.0.1. Forward your private HTTPS origin to that port, incl
 4. Stop the link on the desktop to revoke it. Links expire after 15 minutes. Reconnect with a fresh code after disconnection.
 
 For an external service, import pair from client.mjs, then use await pair(endpoint, code, onNotification). Call peer.call('get_url') and peer.close() in a finally block. Keep codes out of logs. This repository supplies the relay and controller, not a hosted endpoint or Feishu bot.
+
+### QR pairing
+
+The desktop generates the QR code locally. The pairing secret travels in the URL fragment. The controller removes it from the address bar on load and fills the pairing field. Treat the QR image like the pairing code and keep it private. Use a trusted HTTPS controller and WSS relay. Manual code entry remains available.

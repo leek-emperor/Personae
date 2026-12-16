@@ -1,92 +1,14 @@
-import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import { writeFile } from 'node:fs/promises'
+import { writeFile, stat } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { WebContents, DownloadItem } from 'electron'
 import { identityManager } from './identity'
-import { inPage } from './page-world'
+import { watchDialogs, currentDialog, answerDialog, world, type PageWorld } from './page-context'
+import { validateArgs } from '../../packages/personae-mcp/catalog.mjs'
+import { webUrl } from './workspace'
 
 type Args = Record<string, unknown>
 type Guard = () => void
-const dialogs = new WeakMap<WebContents, unknown>()
-const watched = new WeakSet<WebContents>()
-export async function watchDialogs(wc: WebContents): Promise<void> {
-  if (watched.has(wc)) return
-  const dbg = wc.debugger
-  if (!dbg.isAttached()) dbg.attach('1.3')
-  watched.add(wc)
-  dbg.on('message', (_e, event, params) => {
-    if (event === 'Page.javascriptDialogOpening')
-      dialogs.set(wc, { type: params.type, message: params.message })
-    if (event === 'Page.javascriptDialogClosed') dialogs.delete(wc)
-  })
-  dbg.once('detach', () => {
-    watched.delete(wc)
-    dialogs.delete(wc)
-  })
-  await dbg.sendCommand('Page.enable')
-}
-
-interface World {
-  left: number
-  top: number
-  evaluate(expression: string, byValue?: boolean): Promise<unknown>
-  run(name: string, args: Args): Promise<unknown>
-}
-async function world(wc: WebContents, frame?: string): Promise<World> {
-  const send = (method: string, args?: Args): ReturnType<Electron.Debugger['sendCommand']> =>
-    wc.debugger.sendCommand(method, args)
-  const tree = await send('Page.getFrameTree')
-  let frameId = tree.frameTree.frame.id
-  let left = 0,
-    top = 0
-  if (frame) {
-    const { root } = await send('DOM.getDocument')
-    const { nodeIds } = await send('DOM.querySelectorAll', { nodeId: root.nodeId, selector: frame })
-    if (nodeIds.length !== 1) throw Error('FRAME_NOT_UNIQUE')
-    const { node } = await send('DOM.describeNode', { nodeId: nodeIds[0] })
-    if (!node.frameId) throw Error('FRAME_NOT_FOUND')
-    frameId = node.frameId
-    const rect = await wc.executeJavaScriptInIsolatedWorld(912, [
-      { code: '(' + inPage.toString() + ')("frame",' + JSON.stringify({ selector: frame }) + ')' }
-    ])
-    left = rect.left
-    top = rect.top
-  }
-  const { executionContextId: contextId } = await send('Page.createIsolatedWorld', {
-    frameId,
-    worldName: 'Personae.Actions'
-  })
-  async function evaluate(expression: string, byValue = true): Promise<unknown> {
-    const { result, exceptionDetails } = await send('Runtime.evaluate', {
-      expression,
-      contextId,
-      returnByValue: byValue,
-      userGesture: true
-    })
-    if (exceptionDetails)
-      throw Error(exceptionDetails.exception?.description?.split('\n')[0] || exceptionDetails.text)
-    return byValue ? result.value : result.objectId
-  }
-  return {
-    left,
-    top,
-    evaluate,
-    run: (name: string, args: Args) =>
-      evaluate(
-        '(' +
-          inPage.toString() +
-          ')(' +
-          JSON.stringify(name) +
-          ',' +
-          JSON.stringify(args) +
-          ',"' +
-          randomUUID() +
-          '")'
-      )
-  }
-}
-
 function legacy(command: string): { name: string; args: Args } {
   const [op, arg, ...tail] = command.trim().split(/\s+/)
   switch (op) {
@@ -101,52 +23,94 @@ function legacy(command: string): { name: string; args: Args } {
     case 'fill':
       return { name: 'fill', args: { ref: arg, text: tail.join(' ').replace(/^"(.*)"$/, '$1') } }
     case 'get':
-      if (arg === 'url' || arg === 'text') return { name: 'get_' + arg, args: { ref: tail[0] } }
+      if (arg === 'url') return { name: 'get_url', args: {} }
+      if (arg === 'text') return { name: 'get_text', args: tail.length ? { ref: tail[0] } : {} }
   }
   throw Error('UNSUPPORTED_LEGACY_STEP')
 }
-const safeBatch = new Set([
-  'navigate',
-  'snapshot',
-  'get_url',
-  'get_text',
-  'observe',
-  'wait_for',
-  'frame_snapshot',
-  'scroll',
-  'fill',
-  'select',
-  'press',
-  'hover',
-  'click'
-])
+type Step = { name: string; args?: Args }
+function commandKey(key: string): { key: string; windowsVirtualKeyCode: number; text?: string } {
+  const named: Record<string, number> = {
+    Enter: 13,
+    Tab: 9,
+    Backspace: 8,
+    Delete: 46,
+    Escape: 27,
+    Space: 32,
+    Home: 36,
+    End: 35,
+    ArrowUp: 38,
+    ArrowDown: 40,
+    ArrowLeft: 37,
+    ArrowRight: 39
+  }
+  const canonical = Object.keys(named).find((k) => k.toLowerCase() === key.toLowerCase())
+  if (canonical)
+    return {
+      key: canonical === 'Space' ? ' ' : canonical,
+      windowsVirtualKeyCode: named[canonical],
+      text: canonical === 'Enter' ? '\r' : canonical === 'Space' ? ' ' : undefined
+    }
+  if (!/^[a-z0-9]$/i.test(key))
+    throw Error('UNSUPPORTED_KEY: use Enter, Tab, Escape, navigation, editing, a letter or a digit')
+  return { key, text: key, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
+}
+
+// Submit only consecutive, side-effect-free reads in one renderer invocation.
+// Keep checkpoints between chunks and never retry a mutation after navigation.
 async function batch(wc: WebContents, a: Args, guard: Guard): Promise<unknown> {
-  if (!Array.isArray(a.commands) || !a.commands.length || a.commands.length > 200)
-    throw Error('INVALID_BATCH')
-  const steps = a.commands.map((item) => {
-    const step = typeof item === 'string' ? legacy(item) : item
-    if (!safeBatch.has(step?.name)) throw Error('UNSUPPORTED_BATCH_STEP')
-    return step
-  })
+  validateArgs('act', a)
+  const steps: Step[] = (a.commands as (string | Step)[]).map((item) =>
+    typeof item === 'string' ? legacy(item) : item
+  )
+  validateArgs('act', { ...a, commands: steps })
+  for (const step of steps) {
+    if (step.name === 'navigate') webUrl(step.args?.url)
+    if (step.name === 'press') commandKey(String(step.args?.key))
+  }
   const results: unknown[] = []
   let last: string | undefined
-  for (const step of steps) {
+  while (results.length < steps.length) {
+    guard()
+    const step = steps[results.length]
+    const args: Args = { frame: a.frame, snapshotId: last, ...step.args }
     try {
-      const result = await operate(
-        wc,
-        step.name,
-        { frame: a.frame, snapshotId: last, ...step.args },
-        guard
-      )
+      if (step.name === 'get_text') {
+        const refs: Args[] = []
+        for (const read of steps.slice(results.length, results.length + 32)) {
+          if (read.name !== 'get_text' || (read.args?.frame ?? a.frame) !== args.frame) break
+          refs.push({ ref: read.args?.ref, snapshotId: read.args?.snapshotId ?? last })
+        }
+        if (refs.length > 1) {
+          const ctx = await world(wc, args.frame as string | undefined)
+          guard()
+          const { values, error } = (await ctx.run('read_many', { refs })) as {
+            values: string[]
+            error?: string
+          }
+          results.push(...values)
+          if (error) throw Error(error)
+          continue
+        }
+      }
+      const result = await operate(wc, step.name, args, guard)
       if (result && typeof result === 'object' && 'snapshotId' in result)
         last = String(result.snapshotId)
       results.push(result)
-      if (dialogs.has(wc)) break
+      if (currentDialog(wc)) break
     } catch (err) {
-      throw Error('BATCH_STOPPED step ' + (results.length + 1) + ': ' + String(err))
+      throw Error(
+        'BATCH_STOPPED step ' +
+          (results.length + 1) +
+          ' (' +
+          step.name +
+          '): ' +
+          String(err) +
+          '. Check page state before resuming.'
+      )
     }
   }
-  return { results, dialog: dialogs.get(wc) }
+  return { results, dialog: currentDialog(wc) }
 }
 
 async function download(
@@ -172,7 +136,7 @@ async function download(
     const deadline = Date.now() + timeout
     while (Date.now() < deadline) {
       guard()
-      if (finished) return finished
+      if (finished) return { ...finished, ok: finished.state === 'completed' }
       await sleep(100)
     }
     throw Error('DOWNLOAD_TIMEOUT: inspect downloads before retry')
@@ -184,55 +148,56 @@ async function download(
 async function operate(wc: WebContents, name: string, a: Args, guard: Guard): Promise<unknown> {
   guard()
   if (name === 'get_url') return wc.getURL()
-  if (name === 'get_dialog') return dialogs.get(wc) ?? null
+  if (name === 'get_dialog') return currentDialog(wc) ?? null
   if (name === 'handle_dialog') {
     if (typeof a.accept !== 'boolean') throw Error('MISSING_DECISION')
-    return wc.debugger.sendCommand('Page.handleJavaScriptDialog', {
-      accept: a.accept,
-      promptText: a.text
-    })
+    return answerDialog(wc, a.accept, a.text as string | undefined)
   }
-  if (dialogs.has(wc)) throw Error('DIALOG_OPEN')
+  if (currentDialog(wc))
+    throw Error('DIALOG_OPEN: use get_dialog and handle_dialog before continuing')
   if (name === 'navigate') {
-    const url = new URL(String(a.url))
-    if (!['http:', 'https:'].includes(url.protocol)) throw Error('INVALID_PROTOCOL')
-    await wc.loadURL(url.href)
+    await wc.loadURL(webUrl(a.url))
     return wc.getURL()
   }
   if (name === 'screenshot') {
     const png = (await wc.capturePage()).toPNG()
     guard()
+    if (!png.length) throw Error('EMPTY_CAPTURE: activate this tab and retry')
     if (!a.path) return { base64: png.toString('base64'), mimeType: 'image/png' }
     if (typeof a.path !== 'string' || !isAbsolute(a.path) || !a.path.endsWith('.png'))
       throw Error('ABSOLUTE_PNG_PATH_REQUIRED')
     await writeFile(a.path, png, { flag: 'wx', mode: 0o600 })
     return { path: a.path }
   }
-  if (name === 'eval_js') return wc.executeJavaScript(String(a.expression))
-  if (name === 'press') {
-    const key = String(a.key)
-    if (
-      !/^(Enter|Tab|Backspace|Delete|Escape|Space|Home|End|Arrow(Up|Down|Left|Right)|[a-z0-9])$/i.test(
-        key
-      )
+  const get = (): Promise<PageWorld> =>
+    world(
+      wc,
+      a.frame as string | undefined,
+      ['hover', 'click', 'select', 'fill', 'download_file'].includes(name)
     )
-      throw Error('UNSUPPORTED_KEY')
-    const text = key === 'Enter' ? '\r' : key === 'Space' ? ' ' : key.length === 1 ? key : undefined
-    for (const type of ['keyDown', 'keyUp'])
-      await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
-        type,
-        key,
-        windowsVirtualKeyCode: key === 'Enter' ? 13 : undefined,
-        text: type === 'keyDown' ? text : undefined
-      })
+  if (name === 'eval_js') {
+    if (!a.frame) return wc.executeJavaScript(String(a.expression))
+    const ctx = await get()
+    guard()
+    return ctx.evaluate(String(a.expression))
+  }
+  if (name === 'press') {
+    const { text, ...key } = commandKey(String(a.key))
+    if (a.frame) {
+      const ctx = await get()
+      if (!(await ctx.evaluate('document.hasFocus()')))
+        throw Error('FRAME_NOT_FOCUSED: click or fill the field before sending a key')
+    }
+    guard()
+    await wc.debugger.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text })
+    await wc.debugger.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyUp' })
     return { ok: true }
   }
   const timeout = Math.max(
-    100,
+    1,
     Math.min(90000, Number(a.timeoutMs ?? (name === 'download_file' ? 60000 : 10000)))
   )
   if (name === 'frame_snapshot' && !a.frame) throw Error('MISSING_FRAME')
-  const get = (): Promise<World> => world(wc, a.frame ? String(a.frame) : undefined)
   if (name === 'wait_for') {
     if (!(a.selector || a.url || a.text)) throw Error('MISSING_CONDITION')
     const end = Date.now() + timeout
@@ -241,27 +206,25 @@ async function operate(wc: WebContents, name: string, a: Args, guard: Guard): Pr
       try {
         if (await (await get()).run(name, a)) return { matched: true }
       } catch (err) {
-        if (!/context|FRAME_NOT_UNIQUE|navigat/i.test(String(err))) throw err
+        if (!/context|FRAME_NOT_FOUND|navigat|cannot find frame|no frame with/i.test(String(err)))
+          throw err
       }
-      await sleep(120)
+      await sleep(Math.min(100, Math.max(1, end - Date.now())))
     } while (Date.now() < end)
-    throw Error('WAIT_TIMEOUT')
+    throw Error(
+      'WAIT_TIMEOUT: condition unmet after ' +
+        timeout +
+        ' ms. Use observe to inspect the page and frame.'
+    )
   }
   const ctx = await get()
   guard()
   if (name === 'upload_file') {
     if (typeof a.path !== 'string' || !isAbsolute(a.path)) throw Error('ABSOLUTE_PATH_REQUIRED')
-    const objectId = await ctx.evaluate(
-      'document.querySelector(' + JSON.stringify(String(a.selector)) + ')',
-      false
-    )
-    if (!objectId) throw Error('ELEMENT_NOT_FOUND')
-    try {
-      guard()
-      return await wc.debugger.sendCommand('DOM.setFileInputFiles', { objectId, files: [a.path] })
-    } finally {
-      await wc.debugger.sendCommand('Runtime.releaseObject', { objectId }).catch(() => {})
-    }
+    if (!(await stat(a.path)).isFile()) throw Error('REGULAR_FILE_REQUIRED')
+    guard()
+    await ctx.upload(String(a.selector), a.path, guard)
+    return { ok: true }
   }
   if (name === 'download_file') return download(wc, () => ctx.run(name, a), timeout, guard)
   const result = await ctx.run(name, a)
@@ -274,12 +237,13 @@ async function operate(wc: WebContents, name: string, a: Args, guard: Guard): Pr
       await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
     }
     if (!wc.isDestroyed()) identityManager.pointer(wc, x, y)
-    return { ok: true, dialog: dialogs.get(wc) }
+    return { ok: true, dialog: currentDialog(wc) }
   }
   return result
 }
 
 export async function pageCommand(name: string, args: Args, guard: Guard): Promise<unknown> {
+  validateArgs(name, args)
   const wc = identityManager.page(String(args.identity), args.target as string | undefined)
   await watchDialogs(wc)
   if (name === 'handle_dialog' || name === 'get_dialog') return operate(wc, name, args, guard)
@@ -297,7 +261,7 @@ export async function pageCommand(name: string, args: Args, guard: Guard): Promi
   const listener = (_event: Electron.Event, event: string): void => {
     if (event !== 'Page.javascriptDialogOpening') return
     interrupted = true
-    signal({ interrupted: true, dialog: dialogs.get(wc) })
+    signal({ interrupted: true, dialog: currentDialog(wc) })
   }
   const dbg = wc.debugger
   dbg.on('message', listener)

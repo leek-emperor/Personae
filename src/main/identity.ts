@@ -104,6 +104,13 @@ class IdentityManager {
    * 顶栏语言。主界面切换后经 IPC 设进来，再推给所有已打开的顶栏。
    * 默认 en —— 面向英文开发者社区，无法判断时英文更安全。
    */
+  private theme: 'light' | 'dark' = 'dark'
+  setTheme(theme: 'light' | 'dark'): void {
+    if ((theme === 'dark' || theme === 'light') && theme !== this.theme) {
+      this.theme = theme
+      this.pushAll()
+    }
+  }
   private lang = 'en'
 
   /**
@@ -354,6 +361,7 @@ class IdentityManager {
 
     const existing = this.windows.get(id)
     if (existing && !existing.isDestroyed()) {
+      if (existing.isMinimized()) existing.restore()
       existing.show()
       existing.focus()
       return this.list().find((x) => x.id === id)!
@@ -376,6 +384,8 @@ class IdentityManager {
     //
     // 顶栏是本地 chrome.html，内容区加载第三方网页，两者进程隔离。
     const win = new BrowserWindow({
+      minWidth: 520,
+      minHeight: 320,
       width: 1180,
       height: 820,
       title: `${identity.name} — ${partition}`,
@@ -402,6 +412,12 @@ class IdentityManager {
     this.windows.set(id, win)
     this.chromes.set(id, chrome)
     const workspace = new TabWorkspace(win, identity, partition, {
+      focusAddress: () => {
+        if (chrome.webContents.isDestroyed()) return
+        chrome.webContents.focus()
+        chrome.webContents.send('chrome:address')
+      },
+      favorite: () => this.toggleFavorite(id),
       changed: () => {
         if (win.isDestroyed()) return
         this.pushers.get(id)?.()
@@ -415,6 +431,7 @@ class IdentityManager {
         this.emit()
       }
     })
+    workspace.bindShortcuts(chrome.webContents)
     this.workspaces.set(id, workspace)
 
     // 外壳窗口自身必须加载点东西，并且必须有非空 title。
@@ -480,9 +497,12 @@ class IdentityManager {
       win.setTitle(identity.name + ' — ' + wc.getTitle())
       chrome.webContents.send('chrome:state', {
         tabs: workspace.list(),
+        theme: this.theme,
+        failure: workspace.failure,
+        canReopen: workspace.canReopen,
         favorites: identity.favorites ?? [],
         agent: this.toolbar.get(id) ?? null,
-        url: wc.getURL() || null,
+        url: workspace.failure?.url || wc.getURL() || null,
         title: wc.getTitle() || null,
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
@@ -732,6 +752,16 @@ class IdentityManager {
    * 关键点：动作一律作用在**内容视图**上，绝不作用在外壳窗口或顶栏，
    * 否则会把顶栏自己导航掉，或产生额外 target 破坏身份映射。
    */
+  private toggleFavorite(id: string): void {
+    const url = this.workspaces.get(id)?.current?.getURL()
+    if (!url || !/^https?:/i.test(url)) return
+    const favorites = new Set(this.identities.get(id)?.favorites)
+    if (!favorites.delete(url)) favorites.add(url)
+    void this.command('update_identity', { identity: id, favorites: [...favorites] }).catch(() =>
+      this.pushers.get(id)?.()
+    )
+  }
+
   registerChromeIpc(): void {
     const contentOf = (wcId: number): Electron.WebContents | undefined => {
       const id = this.identityOfChrome(wcId)
@@ -743,18 +773,15 @@ class IdentityManager {
     })
     ipcMain.on('chrome:tab', (e, name: string, target?: string) => {
       const id = this.identityOfChrome(e.sender.id)
-      if (!id || !['create_tab', 'activate_tab', 'close_tab'].includes(name)) return
+      if (!id) return
+      if (name === 'reopen_tab') return this.workspaces.get(id)?.reopen()
+      if (name === 'create_tab') return this.workspaces.get(id)?.newTab()
+      if (!['activate_tab', 'close_tab'].includes(name)) return
       void this.command(name, { identity: id, target }).catch(() => this.pushers.get(id)?.())
     })
     ipcMain.on('chrome:favorite', (e) => {
       const id = this.identityOfChrome(e.sender.id)
-      const url = contentOf(e.sender.id)?.getURL()
-      if (!id || !url) return
-      const favorites = new Set(this.identities.get(id)?.favorites)
-      if (!favorites.delete(url)) favorites.add(url)
-      void this.command('update_identity', { identity: id, favorites: [...favorites] }).catch(() =>
-        this.pushers.get(id)?.()
-      )
+      if (id) this.toggleFavorite(id)
     })
     ipcMain.on('chrome:back', (e) => {
       const wc = contentOf(e.sender.id)
@@ -771,7 +798,10 @@ class IdentityManager {
       if (!wc) return
       // 加载中则停止，否则刷新 —— 与顶栏按钮的双态一致
       if (wc.isLoading()) wc.stop()
-      else wc.reload()
+      else {
+        const id = this.identityOfChrome(e.sender.id)
+        if (id) this.workspaces.get(id)?.reload()
+      }
     })
 
     ipcMain.on('chrome:home', (e) => {
@@ -786,6 +816,7 @@ class IdentityManager {
     ipcMain.on('chrome:navigate', (e, raw: string) => {
       const wc = contentOf(e.sender.id)
       if (!wc || !raw) return
+      wc.focus()
       const url = normalizeInput(raw)
       if (/^https?:\/\//i.test(url)) void wc.loadURL(url).catch(() => undefined)
     })

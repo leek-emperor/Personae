@@ -1,3 +1,4 @@
+import { dashboardChanged } from './events'
 import { app, type WebContents } from 'electron'
 import { identityManager } from './identity'
 import type { Account } from '../shared/sessions'
@@ -18,6 +19,11 @@ const inspectPage = `(() => {
     const name = document.querySelector('meta[name="user-login"]')?.content
     if (name) return signedIn(name, visible('button[data-login] img.avatar, img.avatar-user[alt="@'+CSS.escape(name)+'"]'))
     if (visible('a[href^="/login"]')) return signedOut
+  }
+  if(host==='baijiahao.baidu.com'||host==='mbd.baidu.com'){
+    const name=visible('.author-info-wrap .domain a, .home-content .item-wrapper:first-child .item-content')
+    if(name?.innerText.trim() && visible('.author-info-wrap .author-avatar img, .home-content img.user-avatar, .cheetah-public img[alt="头像"]'))return signedIn(name.innerText)
+    if(location.pathname.startsWith('/builder/theme/bjh/login') && visible('form, input[type=password]'))return signedOut
   }
   if (host === 'www.baidu.com') {
     const name = visible('.s-top-username, #s-top-username')
@@ -53,6 +59,7 @@ function store(id: string, account: Account, manual = false): Account {
   sites.set(account.host, account)
   if (sites.size > 64) sites.delete(sites.keys().next().value!)
   cache.set(id, sites)
+  dashboardChanged()
   return account
 }
 
@@ -111,7 +118,7 @@ export function accountList(): Record<string, Account[]> {
 }
 
 export function forgetAccounts(id: string): void {
-  cache.delete(id)
+  if (cache.delete(id)) dashboardChanged()
 }
 
 export function watchAccounts(notify: (id: string) => void): void {

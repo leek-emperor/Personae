@@ -24,20 +24,15 @@ export function useDashboard(): {
     }
   }, [])
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>
-    let disposed = false
-    async function tick(): Promise<void> {
-      await refreshDashboard()
-      if (!disposed) timer = setTimeout(tick, document.hidden ? 5000 : 1500)
-    }
-    function update(): void {
+    const update = (): void => {
       if (!document.hidden) void refreshDashboard()
     }
-    void tick()
+    const off = window.api.app.onDashboardChanged(update)
     document.addEventListener('visibilitychange', update)
+    const initial = window.setTimeout(update, 0)
     return () => {
-      disposed = true
-      clearTimeout(timer)
+      off()
+      window.clearTimeout(initial)
       document.removeEventListener('visibilitychange', update)
     }
   }, [refreshDashboard])

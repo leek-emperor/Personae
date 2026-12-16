@@ -12,6 +12,9 @@ import { contextBridge, ipcRenderer } from 'electron'
  */
 export type ChromeState = {
   tabs: TabState[]
+  failure?: { url: string; code: string }
+  canReopen: boolean
+  theme: 'dark' | 'light'
   favorites: string[]
   agent: ToolbarStatus | null
   url: string | null
@@ -24,7 +27,10 @@ export type ChromeState = {
 }
 
 const api = {
-  tab: (command: 'create_tab' | 'activate_tab' | 'close_tab', target?: string) =>
+  onAddress: (cb: () => void) => {
+    ipcRenderer.on('chrome:address', () => cb())
+  },
+  tab: (command: 'reopen_tab' | 'create_tab' | 'activate_tab' | 'close_tab', target?: string) =>
     ipcRenderer.send('chrome:tab', command, target),
   favorite: () => ipcRenderer.send('chrome:favorite'),
   control: (action: ToolbarAction) => ipcRenderer.send('chrome:control', action),

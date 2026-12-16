@@ -1,3 +1,4 @@
+import { dashboardChanged } from './events'
 import { app, Notification } from 'electron'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,6 +14,7 @@ type Execute = (guard: () => void) => Promise<unknown>
 const leases = new Leases((id, state) => {
   identityManager.setToolbar(id, state)
   remoteSessionChanged(id, state)
+  dashboardChanged()
 })
 const permissions = new Map<string, Permissions>()
 const trace: Trace[] = []
@@ -49,6 +51,7 @@ function setPolicy(id: string, value: Permissions | null): void {
   renameSync(file + '.tmp', file)
   if (value) permissions.set(id, value)
   else permissions.delete(id)
+  dashboardChanged()
   if (!value?.enabled) disconnectRemote(id)
   leases.cancelQueue(id)
   if (leases.state(id)?.status === 'running') leases.release(id, 'local')
@@ -133,6 +136,7 @@ export function forgetSession(id: string): void {
 }
 
 function clearTrace(id: string): void {
+  dashboardChanged()
   for (let i = trace.length - 1; i >= 0; i--) if (trace[i].identity === id) trace.splice(i, 1)
 }
 
@@ -284,6 +288,7 @@ export async function withSession(
       ].includes(name) &&
       (!local || /_session$|^run_skill$|^record_|^set_permissions$/.test(name))
     ) {
+      dashboardChanged()
       trace.unshift({
         identity: id,
         clientName: client,

@@ -1,3 +1,4 @@
+import type { ChatStatus } from '../shared/chat'
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
@@ -28,6 +29,16 @@ const api = {
     installCodex: () => ipcRenderer.invoke('mcp:installCodex')
   },
   app: {
+    onChat: (callback: (event: ChatStatus) => void) => {
+      const listener = (_event: unknown, progress: ChatStatus): void => callback(progress)
+      ipcRenderer.on('chat:progress', listener)
+      return () => ipcRenderer.off('chat:progress', listener)
+    },
+    setTheme: (theme: 'dark' | 'light') => ipcRenderer.invoke('app:setTheme', theme),
+    onDashboardChanged: (handler: () => void) => {
+      ipcRenderer.on('dashboard:changed', handler)
+      return () => ipcRenderer.removeListener('dashboard:changed', handler)
+    },
     // 语言由主界面决定，主进程负责广播给各身份窗口的顶栏 ——
     // 顶栏是独立文档，读不到主界面的 localStorage。
     setLanguage: (lang: string) => ipcRenderer.invoke('app:setLanguage', lang),

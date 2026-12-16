@@ -103,6 +103,7 @@ writeFileSync(join(root, 'src/shared/chat-tools.json'), JSON.stringify(chatTools
 
 // Generate input typings so new commands cannot drift across clients.
 function tsType(schema) {
+  if (schema.enum) return schema.enum.map((v) => JSON.stringify(v)).join(' | ')
   if (schema.anyOf) return schema.anyOf.map(tsType).join(' | ')
   if (schema.type === 'integer') return 'number'
   if (schema.type === 'array') return 'Array<' + tsType(schema.items) + '>'
@@ -134,14 +135,33 @@ export interface Commands {
 ${fields}
 }
 export type ToolName = keyof Commands
+export interface KnownOutputs {
+  doctor: { connected: true, clientVersion: string, desktopVersion: string, latencyMs: number, commands: number, next: string }
+  list_identities: { id: string, name: string, url: string | null, isOpen: boolean }[]
+  list_tabs: { tabId: string, title: string, url: string, active: boolean, suspended: boolean }[]
+  get_url: string
+  get_text: string
+  act: { results: unknown[], dialog?: unknown } | { interrupted: true, dialog: unknown }
+}
+type Output<K extends ToolName> = K extends keyof KnownOutputs ? KnownOutputs[K] : unknown
+type ScopedName = Exclude<{ [K in ToolName]: Commands[K] extends { identity: string } ? K : never }[ToolName], 'acquire_session' | 'release_session' | 'request_takeover'>
+type ScopedArgs<K extends ScopedName> = Omit<Commands[K], 'identity'>
+type CallOptions = { signal?: AbortSignal }
+export interface BrowserSession {
+  readonly identity: string
+  call<K extends ScopedName>(name: K, ...input: {} extends ScopedArgs<K> ? [args?: ScopedArgs<K>, options?: CallOptions] : [args: ScopedArgs<K>, options?: CallOptions]): Promise<Output<K>>
+  batch(commands: Commands['act']['commands'], scope?: { target?: string, frame?: string }): Promise<Output<'act'>>
+}
 export interface PersonaeClient {
   readonly clientId: string
-  call<K extends ToolName>(name: K, args: Commands[K], options?: { signal?: AbortSignal }): Promise<unknown>
-  call(name: ${catalog
+  withSession<T>(identity: string, work: (browser: BrowserSession) => Promise<T>, options?: { waitMs?: number, ttlMs?: number }): Promise<T>
+  call<K extends ToolName>(name: K, args: Commands[K], options?: CallOptions): Promise<Output<K>>
+  call<K extends ${catalog
     .filter((t) => !t.inputSchema.required.length)
     .map((t) => "'" + t.name + "'")
-    .join(' | ')}): Promise<unknown>
+    .join(' | ')}>(name: K): Promise<Output<K>>
 }
+export function diagnostic(err: Error): {error: string, code: string, hint?: string}
 export function createClient(options?: { clientName?: string, clientId?: string }): PersonaeClient
 export const version: string
 export const catalog: ReadonlyArray<{ name: ToolName, group: string, description: string, inputSchema: Record<string, unknown> }>

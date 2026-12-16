@@ -5,7 +5,8 @@ import type { RecordedStep } from '../shared/recording'
  * here. During capture, no form values or arbitrary page text leave the page.
  */
 export function recordingPage(
-  request: { start: string } | { stop: true } | { step: RecordedStep; value: string }
+  request:
+    { start: string } | { stop: true } | { step: RecordedStep; value: string; inspect?: boolean }
 ): string {
   const world = window as Window & { capture?: AbortController }
   const sensitive = (el: Element): boolean => {
@@ -37,6 +38,7 @@ export function recordingPage(
       return 'WAIT'
     if (step.label && safeLabel(el) !== step.label) return 'TARGET_CHANGED'
     if (sensitive(el)) return 'MANUAL_STEP'
+    if (request.inspect) return 'OK'
     el.scrollIntoView({ block: 'center', behavior: 'instant' })
     el.focus()
     if (step.action === 'click') el.click()
@@ -83,7 +85,7 @@ export function recordingPage(
     return parts.join(' > ')
   }
   const listen = (event: Event): void => {
-    if (!event.isTrusted || !(event.target instanceof HTMLElement)) return
+    if (!event.isTrusted || !(event.target instanceof Element)) return
     let el = event.target as Element
     let action: RecordedStep['action']
     if (event.type === 'click') {

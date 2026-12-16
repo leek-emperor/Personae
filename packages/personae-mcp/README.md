@@ -63,3 +63,25 @@ Use one client per independent task. Calls return the desktop's JSON result. The
 | Finish | `release_session` |
 
 A discovery file provides the local loopback URL and authorization token. Keep that file private. Set `PERSONAE_BRIDGE_FILE` only for a custom local profile. If the desktop restarts, refresh your list of identities and tabs before continuing.
+
+## Diagnose and plan
+
+Run `personae doctor` to check the desktop connection. Validate the shape of a batch before running it with the following command.
+
+```sh
+personae batch --identity work --dry-run --args '{"commands":[{"name":"get_text","args":{"ref":"main"}}]}'
+```
+
+Dry runs do not inspect the page or guarantee that a target exists. In the SDK, use the client above to scope a lease to one task. Replace `work` with the identity ID.
+
+```js
+const result = await client.withSession('work', async ({ call, batch }) => {
+  await call('open_identity')
+  return batch([
+    { name: 'wait_for', args: { selector: 'main' } },
+    { name: 'get_text', args: { ref: 'main' } }
+  ])
+})
+```
+
+Await all calls inside the callback. The client attempts release even on failure. A failed batch can leave earlier page changes in place. Inspect the page before retrying.

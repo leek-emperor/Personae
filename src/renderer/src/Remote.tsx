@@ -1,3 +1,4 @@
+import { QRCodeSVG } from 'qrcode.react'
 import { useEffect, useState } from 'react'
 
 type Props = { identity: string; lang: 'zh' | 'en' }
@@ -104,10 +105,31 @@ function Connection({ identity, lang }: Props): React.JSX.Element {
           <>
             <span>
               {t(
-                '用手机打开下方网址，输入一次性配对码。请勿将配对码发给其他人。',
-                'Open this site on your phone and enter the one-time code. Keep it private.'
+                '扫码后点击配对，或打开下方网址输入配对码。不要分享二维码或配对码。',
+                'Scan and tap Pair, or type the code at the address below. Keep the QR and code private.'
               )}
             </span>
+            {state.controller && (
+              <div
+                style={{
+                  padding: 10,
+                  background: '#fff',
+                  borderRadius: 12,
+                  justifySelf: 'start',
+                  lineHeight: 0
+                }}
+              >
+                <QRCodeSVG
+                  value={state.controller + '#pair=' + state.code}
+                  size={148}
+                  level="M"
+                  title={t(
+                    '用手机扫码，核对中继地址后配对',
+                    'Scan and verify your relay before pairing'
+                  )}
+                />
+              </div>
+            )}
             <code>{state.controller}</code>
             <code style={{ color: 'var(--ok)', userSelect: 'all' }}>{state.code}</code>
             <button

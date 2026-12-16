@@ -1,3 +1,4 @@
+import { validateArgs } from '../../packages/personae-mcp/catalog.mjs'
 import { app } from 'electron'
 import http from 'http'
 import { join } from 'path'
@@ -101,6 +102,7 @@ export async function startAgentBridge(): Promise<number> {
         const { name, args, clientId, clientName } = JSON.parse(Buffer.concat(chunks).toString())
         if (typeof clientId !== 'string' || !clientId || clientId.length > 160)
           throw Error('INVALID_CLIENT')
+        validateArgs(name, args ?? {})
         const result = await dispatch(
           name,
           args ?? {},

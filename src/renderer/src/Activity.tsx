@@ -21,6 +21,15 @@ export function Activity({
   const [failed, setFailed] = useState(false)
   const [query, setQuery] = useState('')
   const [error, setError] = useState('')
+  const [limit, setLimit] = useState(60)
+  const stamp = new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-GB', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  })
   const names = new Map(identities.map((i) => [i.id, i.name]))
   const rows = (dashboard?.trace ?? [])
     .filter(
@@ -45,12 +54,12 @@ export function Activity({
     }
   }
   return (
-    <section className="card">
+    <section className="card history">
       <h2>
-        {zh ? '操作历史' : 'Activity'}
+        {zh ? '执行记录' : 'Action log'}
         <span className="count">{rows.length}</span>
       </h2>
-      <div className="row ws-filter">
+      <div className="row filters">
         <select
           value={identity}
           aria-label={zh ? '按身份筛选' : 'Filter by identity'}
@@ -69,7 +78,7 @@ export function Activity({
           onChange={(e) => setQuery(e.target.value)}
           placeholder={zh ? '搜索 Agent 或操作' : 'Find an agent or action'}
         />
-        <label className="ws-select">
+        <label className="only-failed">
           <input type="checkbox" checked={failed} onChange={(e) => setFailed(e.target.checked)} />
           {zh ? '仅失败' : 'Failures'}
         </label>
@@ -85,9 +94,30 @@ export function Activity({
         </div>
       )}
       {rows.length === 0 ? (
-        <div className="empty">{zh ? '没有符合条件的记录' : 'No matching activity'}</div>
+        <div className="empty">
+          {!dashboard?.trace.length ? (
+            zh ? (
+              '还没有操作。连接 Agent 或回放技能后，这里会显示执行记录。'
+            ) : (
+              'Connect an agent or replay a skill to see its actions here.'
+            )
+          ) : (
+            <>
+              <p>{zh ? '没有符合条件的记录' : 'No matching activity'}</p>
+              <button
+                onClick={() => {
+                  setIdentity('')
+                  setQuery('')
+                  setFailed(false)
+                }}
+              >
+                {zh ? '重置筛选' : 'Reset filters'}
+              </button>
+            </>
+          )}
+        </div>
       ) : (
-        <div className="ws-table">
+        <div className="history-scroll">
           <table>
             <thead>
               <tr>
@@ -100,9 +130,9 @@ export function Activity({
               </tr>
             </thead>
             <tbody>
-              {rows.map((r, index) => (
+              {rows.slice(0, limit).map((r, index) => (
                 <tr key={r.time + '-' + index}>
-                  <td>{new Date(r.time).toLocaleString(zh ? 'zh-CN' : 'en-GB')}</td>
+                  <td>{stamp.format(r.time)}</td>
                   <td>{names.get(r.identity) ?? r.identity}</td>
                   <td>{r.clientName}</td>
                   <td>
@@ -116,6 +146,11 @@ export function Activity({
               ))}
             </tbody>
           </table>
+          {rows.length > limit && (
+            <button className="more" onClick={() => setLimit(limit + 60)}>
+              {zh ? '显示更多' : 'Show more'}
+            </button>
+          )}
         </div>
       )}
     </section>

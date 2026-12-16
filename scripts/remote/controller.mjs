@@ -1,6 +1,12 @@
 import { pair } from './client.mjs'
 
 const node = (id) => document.getElementById(id)
+// A URL fragment is not sent to the relay. Clear it before any interaction.
+if (location.hash) {
+  const key = new URLSearchParams(location.hash.slice(1)).get('pair')
+  history.replaceState(null, '', location.pathname)
+  if (key && /^[a-f0-9]{32}$/.test(key)) node('code').value = key
+}
 const zh = navigator.language.startsWith('zh')
 const t = (cn, en) => (zh ? cn : en)
 const actions = document.querySelectorAll('[data-action]')
@@ -43,6 +49,9 @@ function notify(message) {
   }
 }
 
+node('code').onkeydown = (event) => {
+  if (event.key === 'Enter') node('pair').click()
+}
 node('pair').onclick = async () => {
   node('pair').disabled = true
   node('status').textContent = t('连接中…', 'Connecting…')
@@ -77,8 +86,12 @@ actions.forEach((button) => {
     node('result').textContent = ''
     try {
       const response = await peer.call(name, text)
-      node('result').textContent =
-        typeof response.result === 'string'
+      const elements = response.result?.elements
+      node('result').textContent = Array.isArray(elements)
+        ? elements
+            .map((e) => [e.role, e.name, e.disabled ? '×' : ''].filter(Boolean).join('  '))
+            .join('\n')
+        : typeof response.result === 'string'
           ? response.result
           : JSON.stringify(response.result, null, 2)
       node('status').textContent = response.truncated

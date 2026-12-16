@@ -1,3 +1,5 @@
+import { SkillEditor } from './SkillEditor'
+import { SkillLibrary } from './SkillLibrary'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { RecordedStep, ReplayResult, Skill, SkillSummary } from '../../shared/recording'
@@ -8,23 +10,59 @@ interface Status {
   count: number
   draft: boolean
   reason?: string
+  preview?: RecordedStep[]
+  progress?: { step: number; total: number; stopped: boolean }
 }
 
 export default function Recorder({
   identity,
+  identityName,
   lang
 }: {
   identity: string
+  identityName?: string
   lang: 'zh' | 'en'
 }): React.JSX.Element {
   const t = (zh: string, en: string): string => (lang === 'zh' ? zh : en)
   const [status, setStatus] = useState<Status>({ active: false, count: 0, draft: false })
   const [library, setLibrary] = useState<SkillSummary[]>([])
-  const [draft, setDraft] = useState<Skill>()
+  const draftKey = 'personae.recording.' + identity
+  const [draft, updateDraft] = useState<Skill | undefined>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(draftKey) || 'null') ?? undefined
+    } catch {
+      return undefined
+    }
+  })
+  const setDraft = (value?: Skill): void => {
+    updateDraft(value)
+    try {
+      if (value)
+        localStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            title: value.title,
+            description: value.description,
+            skillId: value.skillId,
+            startUrl: value.startUrl,
+            steps: value.steps
+          })
+        )
+      else localStorage.removeItem(draftKey)
+    } catch {
+      setNotice(
+        t('本机草稿空间不足，请及时保存。', 'Draft storage unavailable. Save your changes.')
+      )
+    }
+  }
   const [values, setValues] = useState<Record<string, string>>({})
-  const [selected, setSelected] = useState<SkillSummary>()
+  const [selected, setSelected] = useState<Skill>()
   const [result, setResult] = useState<ReplayResult>()
+  const [playing, setPlaying] = useState(false)
   const [from, setFrom] = useState(1)
+  const params = [
+    ...new Set(selected?.steps.slice(from - 1).flatMap((s) => (s.param ? [s.param] : [])) ?? [])
+  ]
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [visible, setVisible] = useState(false)
@@ -43,10 +81,10 @@ export default function Recorder({
       void sync().catch((e) => setNotice(String(e)))
     }
     poll()
-    if (!status.active) return
-    const timer = setInterval(poll, 1200)
+    if (!status.active && !playing) return
+    const timer = setInterval(poll, playing ? 350 : 900)
     return () => clearInterval(timer)
-  }, [sync, status.active])
+  }, [sync, status.active, playing])
   const perform = async (fn: () => Promise<void>): Promise<void> => {
     setBusy(true)
     setNotice('')
@@ -80,10 +118,6 @@ export default function Recorder({
       await refresh()
     })
   }
-  const edit = (i: number, changes: Partial<RecordedStep>): void => {
-    if (draft)
-      setDraft({ ...draft, steps: draft.steps.map((s, j) => (i === j ? { ...s, ...changes } : s)) })
-  }
   const actions = {
     click: t('点击', 'Click'),
     enter: t('按回车', 'Enter'),
@@ -92,21 +126,34 @@ export default function Recorder({
     manual: t('交给用户', 'User action')
   }
   const run = async (): Promise<void> => {
-    const output = await invoke<ReplayResult>('run_skill', {
-      skillId: selected?.skillId,
-      params: values,
-      from
-    })
-    setResult(output)
-    if (output.failedAt) setFrom(output.failedAt)
-    if (output.ok) setValues({})
+    setPlaying(true)
+    setResult(undefined)
+    try {
+      const output = await invoke<ReplayResult>('run_skill', {
+        skillId: selected?.skillId,
+        params: values,
+        from
+      })
+      setResult(output)
+      if (output.failedAt) setFrom(output.failedAt)
+      if (output.ok) {
+        setValues({})
+        setFrom(1)
+      }
+    } finally {
+      setPlaying(false)
+    }
   }
+  const editing = !!draft
+  useEffect(() => {
+    if (visible) modal.current?.scrollTo(0, 0)
+  }, [visible, selected, editing, status.draft])
   return (
     <>
       <button className={'rec-trigger' + (status.active ? ' rec-live' : '')} onClick={open}>
         {status.active
           ? '● ' + t('录制中', 'Recording') + ' · ' + status.count
-          : status.draft
+          : status.draft || draft
             ? t('查看录制', 'Review recording')
             : t('录制与技能', 'Skills')}
       </button>
@@ -114,6 +161,9 @@ export default function Recorder({
         <dialog
           className="rec"
           ref={modal}
+          onCancel={(e) => {
+            if (playing) e.preventDefault()
+          }}
           onClose={() => {
             setVisible(false)
             setValues({})
@@ -123,154 +173,77 @@ export default function Recorder({
           {visible && (
             <>
               <header>
-                <strong>
-                  {draft
-                    ? t('检查并保存', 'Review & save')
-                    : selected
-                      ? t('回放技能', 'Run skill')
-                      : status.draft
-                        ? t('录制操作', 'Record actions')
-                        : t('录制与技能', 'Skill recorder')}
-                </strong>
-                <button className="ghost" onClick={() => modal.current?.close()}>
+                <div>
+                  <small>{identityName || identity}</small>
+                  <strong>
+                    {draft
+                      ? t('检查并保存', 'Review & save')
+                      : selected
+                        ? t('回放技能', 'Run skill')
+                        : status.draft
+                          ? t('录制操作', 'Record actions')
+                          : t('录制与技能', 'Skill recorder')}
+                  </strong>
+                </div>
+                <button disabled={playing} className="ghost" onClick={() => modal.current?.close()}>
                   {status.active ? t('收起', 'Minimize') : t('关闭', 'Close')}
                 </button>
               </header>
+              {busy && playing && (
+                <section role="status">
+                  <div className="rec-tools">
+                    <b>
+                      {status.progress?.step
+                        ? t('正在执行', 'Running') +
+                          ' ' +
+                          status.progress.step +
+                          ' / ' +
+                          status.progress.total
+                        : t('等待本地确认', 'Waiting for confirmation')}
+                    </b>
+                    <button
+                      onClick={() => void invoke('record_halt').catch((e) => setNotice(String(e)))}
+                    >
+                      {t('停止回放', 'Stop replay')}
+                    </button>
+                  </div>
+                  <progress value={status.progress?.step || 0} max={status.progress?.total || 1} />
+                </section>
+              )}
               <fieldset disabled={busy}>
                 {draft ? (
-                  <>
-                    <p>
-                      {t(
-                        '为技能命名。输入值已替换为参数，回放时再填写。保存后，其他身份和已连接的 Agent 可以使用这份技能。',
-                        'Name this skill. Enter values at run time. Saved skills are shared across identities and connected agents.'
-                      )}
-                    </p>
-                    <label>
-                      {t('技能名称', 'Name')}
-                      <input
-                        value={draft.title}
-                        maxLength={80}
-                        placeholder={t(
-                          '例如：搜索产品并导出结果',
-                          'e.g. Search products and export results'
-                        )}
-                        onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      {t('用途与成功条件', 'Purpose and success criteria')}
-                      <input
-                        value={draft.description}
-                        maxLength={500}
-                        placeholder={t(
-                          '例如：下载完成后检查文件',
-                          'e.g. Verify the downloaded file'
-                        )}
-                        onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                      />
-                    </label>
-                    <p>
-                      {t(
-                        '起始页已移除查询参数和动态路径，请核对。',
-                        'Check the start page. Query strings and dynamic paths are removed.'
-                      )}{' '}
-                      <code>{draft.startUrl}</code>
-                    </p>
-                    {!draft.steps.length && (
-                      <p>
-                        {t(
-                          '没有可回放的步骤。请重新录制主页面中的按钮或表单。',
-                          'No supported actions found. Record buttons or forms on the main page.'
-                        )}
-                      </p>
-                    )}
-                    {draft.steps.map((s, i) => (
-                      <div className="rec-step" key={i}>
-                        <div>
-                          <b>
-                            {i + 1} · {actions[s.action]} {s.label}
-                          </b>
-                          <small>{s.origin}</small>
-                        </div>
-                        {s.param !== undefined && (
-                          <label>
-                            {t('参数名', 'Parameter')}
-                            <input
-                              maxLength={40}
-                              value={s.param}
-                              onChange={(e) => edit(i, { param: e.target.value })}
-                            />
-                          </label>
-                        )}
-                        <button
-                          className="ghost"
-                          onClick={() =>
-                            setDraft({ ...draft, steps: draft.steps.filter((_, j) => j !== i) })
-                          }
-                        >
-                          {t('移除', 'Remove')}
-                        </button>
-                        {s.selector && (
-                          <details>
-                            <summary>{t('定位方式', 'CSS selector')}</summary>
-                            <input
-                              aria-label="CSS"
-                              value={s.selector}
-                              onChange={(e) => edit(i, { selector: e.target.value })}
-                            />
-                          </details>
-                        )}
-                      </div>
-                    ))}
-                    <footer>
-                      <button
-                        onClick={() => {
-                          if (window.confirm(t('放弃本次编辑？', 'Discard these edits?')))
-                            setDraft(undefined)
-                        }}
-                      >
-                        {t('放弃', 'Discard')}
-                      </button>
-                      {draft.skillId && (
-                        <button
-                          onClick={() =>
-                            setDraft({ ...draft, skillId: '', title: draft.title + ' (2)' })
-                          }
-                        >
-                          {t('另存副本', 'Duplicate')}
-                        </button>
-                      )}
-                      <button
-                        className="primary"
-                        disabled={
-                          !draft.title.trim() ||
-                          !draft.steps.length ||
-                          draft.steps.some((s) => s.param === '')
-                        }
-                        onClick={() =>
-                          perform(async () => {
-                            await invoke('record_save', { skill: draft })
-                            setDraft(undefined)
-                            await refresh()
-                            setNotice(t('已保存至技能库。', 'Saved to the library.'))
-                          })
-                        }
-                      >
-                        {t('保存技能', 'Save skill')}
-                      </button>
-                    </footer>
-                  </>
+                  <SkillEditor
+                    draft={draft}
+                    setDraft={setDraft}
+                    t={t}
+                    invoke={invoke}
+                    perform={perform}
+                    refresh={refresh}
+                    setNotice={setNotice}
+                  />
                 ) : selected ? (
                   <>
                     <h3>{selected.title}</h3>
                     <p>{selected.description}</p>
+                    <code>{selected.startUrl}</code>
+                    <details className="rec-plan">
+                      <summary>
+                        {t('查看执行步骤', 'Preview actions')} · {selected.steps.length}
+                      </summary>
+                      {selected.steps.map((step, i) => (
+                        <p key={i} className={i + 1 === from ? 'rec-current' : ''}>
+                          {i + 1}. {actions[step.action]}{' '}
+                          {step.param || step.label || step.selector} · {step.origin}
+                        </p>
+                      ))}
+                    </details>
                     <p>
                       {t(
                         '确认正在使用正确的账号。请勿输入密码、验证码或其他机密信息。选择下拉项时填写选项的 value。',
                         'Check the account first. Never enter credentials or codes. For dropdowns use the option value.'
                       )}
                     </p>
-                    {selected.params.map((name) => (
+                    {params.map((name) => (
                       <label key={name}>
                         {name}
                         <input
@@ -286,7 +259,7 @@ export default function Recorder({
                         type="number"
                         value={from}
                         min={1}
-                        max={selected.count}
+                        max={selected.steps.length}
                         onChange={(e) => {
                           setFrom(Number(e.target.value))
                           setResult(undefined)
@@ -315,9 +288,20 @@ export default function Recorder({
                                   '. Check the page, then retry or advance.'
                               ) +
                               ' ' +
-                              result.reason
+                              explain(result.reason || '', t)
                             : t('已取消', 'Cancelled')}
                       </p>
+                    )}
+                    {result?.failedAt && (
+                      <button
+                        onClick={() =>
+                          void perform(async () => {
+                            await window.api.identity.open(identity)
+                          })
+                        }
+                      >
+                        {t('前往处理', 'Open page')}
+                      </button>
                     )}
                     <footer>
                       <button
@@ -329,7 +313,7 @@ export default function Recorder({
                       >
                         {t('返回', 'Back')}
                       </button>
-                      {result?.failedAt && result.failedAt < selected.count && (
+                      {result?.failedAt && result.failedAt < selected.steps.length && (
                         <button
                           onClick={() => {
                             setFrom(result.failedAt! + 1)
@@ -344,8 +328,8 @@ export default function Recorder({
                         disabled={
                           !Number.isInteger(from) ||
                           from < 1 ||
-                          from > selected.count ||
-                          selected.params.some((k) => !values[k])
+                          from > selected.steps.length ||
+                          params.some((k) => !values[k])
                         }
                         onClick={() => perform(run)}
                       >
@@ -355,7 +339,7 @@ export default function Recorder({
                   </>
                 ) : status.draft ? (
                   <>
-                    <h3 className="rec-live">
+                    <h3 className="rec-live" aria-live="polite">
                       {status.active ? '● ' : ''}
                       {t('已记录 ' + status.count + ' 步', status.count + ' steps captured')}
                     </h3>
@@ -367,6 +351,14 @@ export default function Recorder({
                           )
                         : t('录制已停止。', 'Recording stopped.') + ' ' + status.reason}
                     </p>
+                    <progress value={status.count} max={100} />
+                    {status.preview?.map((step, i) => (
+                      <div className="rec-step" key={i}>
+                        {status.count - (status.preview?.length ?? 0) + i + 1} ·{' '}
+                        {actions[step.action]} {step.param || step.label}{' '}
+                        <small>{step.origin}</small>
+                      </div>
+                    ))}
                     <footer>
                       <button
                         onClick={() =>
@@ -396,99 +388,31 @@ export default function Recorder({
                     </footer>
                   </>
                 ) : (
-                  <>
-                    <section>
-                      <h3>{t('示范一次，下次直接回放', 'Show it once, run it again')}</h3>
-                      <p>
-                        {t(
-                          '先打开此身份的起始网页。开始录制后，在同一标签页点击按钮、填写表单，最后回来命名保存。',
-                          'Open the starting page for this identity. Record clicks and forms in the same tab, then return here to name and save.'
-                        )}
-                      </p>
-                      <p>
-                        {t(
-                          '不记录输入值。仅支持主页面，不含弹窗、iframe、拖拽。',
-                          'Input values are never recorded. Main page only. Popups, iframes and dragging are excluded.'
-                        )}
-                      </p>
-                      <button
-                        className="primary"
-                        onClick={() =>
-                          perform(async () => {
-                            await invoke('record_start')
-                            await sync()
-                          })
-                        }
-                      >
-                        {t('开始录制', 'Start recording')}
-                      </button>
-                    </section>
-                    <h3>
-                      {t('本地技能库', 'Local library')} · {library.length}
-                    </h3>
-                    {library.map((skill) => (
-                      <div className="rec-step" key={skill.skillId}>
-                        <div>
-                          <b>{skill.title}</b>
-                          <small>
-                            {skill.count} {t('步', 'steps')} · {skill.description}
-                          </small>
-                        </div>
-                        <button
-                          onClick={() => {
-                            setSelected(skill)
-                            setValues({})
-                            setFrom(1)
-                            setResult(undefined)
-                            setNotice('')
-                          }}
-                        >
-                          {t('回放', 'Run')}
-                        </button>
-                        <button
-                          onClick={() =>
-                            perform(async () =>
-                              setDraft(await invoke<Skill>('get_skill', { skillId: skill.skillId }))
-                            )
-                          }
-                        >
-                          {t('编辑', 'Edit')}
-                        </button>
-                        <button
-                          onClick={() =>
-                            perform(async () => {
-                              const output = await invoke<{ saved: boolean }>('record_export', {
-                                skillId: skill.skillId
-                              })
-                              if (output.saved) setNotice(t('已导出 SKILL.md', 'Exported SKILL.md'))
-                            })
-                          }
-                        >
-                          {t('导出', 'Export')}
-                        </button>
-                        <button
-                          className="danger"
-                          onClick={() =>
-                            perform(async () => {
-                              if (
-                                !window.confirm(
-                                  t('删除技能？', 'Delete this skill?') + ' ' + skill.title
-                                )
-                              )
-                                return
-                              await invoke('record_delete', { skillId: skill.skillId })
-                              await refresh()
-                            })
-                          }
-                        >
-                          {t('删除', 'Delete')}
-                        </button>
-                      </div>
-                    ))}
-                  </>
+                  <SkillLibrary
+                    library={library}
+                    invoke={invoke}
+                    t={t}
+                    notify={setNotice}
+                    perform={perform}
+                    refresh={refresh}
+                    review={setDraft}
+                    start={() =>
+                      void perform(async () => {
+                        await invoke('record_start')
+                        await sync()
+                        await window.api.identity.open(identity)
+                      })
+                    }
+                    play={(skill) => {
+                      setSelected(skill)
+                      setResult(undefined)
+                      setFrom(1)
+                      setValues({})
+                    }}
+                  />
                 )}
               </fieldset>
-              {(busy || notice) && (
+              {((busy && !playing) || notice) && (
                 <p className="rec-notice" role="status">
                   {busy ? t('处理中…', 'Working…') : notice}
                 </p>
@@ -500,4 +424,31 @@ export default function Recorder({
       )}
     </>
   )
+}
+
+function explain(reason: string, t: (zh: string, en: string) => string): string {
+  switch (reason) {
+    case 'MANUAL_STEP':
+      return t('请在网页中手动操作。', 'Complete this step on the page.')
+    case 'TAB_CHANGED':
+      return t('原标签页已关闭或切换。', 'The active tab changed.')
+    case 'WRONG_ORIGIN':
+      return t('请核对网站域名。', 'Check the website origin.')
+    case 'VERIFY_PAGE':
+      return t(
+        '请先检查操作是否生效，避免重复提交。',
+        'Verify the previous action before retrying.'
+      )
+    case 'STOPPED':
+      return t('已停止。', 'Replay stopped.')
+    case 'TARGET_CHANGED':
+    case 'TARGET_MISSING':
+    case 'AMBIGUOUS_TARGET':
+      return t(
+        '无法唯一定位原控件，请检查页面或修改定位方式。',
+        'Check the original control or edit its selector.'
+      )
+    default:
+      return reason
+  }
 }

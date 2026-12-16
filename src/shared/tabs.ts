@@ -14,6 +14,7 @@ export type TabState = {
   url: string
   active: boolean
   suspended: boolean
+  loading?: boolean
 }
 
 export type ToolbarStatus = {

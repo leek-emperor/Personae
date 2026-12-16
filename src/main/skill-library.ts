@@ -39,6 +39,7 @@ export function cleanStep(step: RecordedStep): RecordedStep {
   const result: RecordedStep = { action, selector, origin, label }
   if (action === 'fill' || action === 'select') {
     if (
+      typeof param !== 'string' ||
       !param ||
       !/^[\p{L}_][\p{L}\p{N}_-]{0,39}$/u.test(param) ||
       Object.hasOwn(Object.prototype, param)
@@ -49,7 +50,7 @@ export function cleanStep(step: RecordedStep): RecordedStep {
   return result
 }
 
-function validate(skill: Skill): Skill {
+export function validate(skill: Skill): Skill {
   const { skillId, title, description, startUrl, steps } = skill
   file(skillId)
   if (

@@ -66,7 +66,7 @@ export function IdentitySettings({
   }
   return (
     <>
-      <details>
+      <details open>
         <summary>{zh ? '身份设置与书签' : 'Profile and bookmarks'}</summary>
         <form
           className="ws-fields"
@@ -82,7 +82,13 @@ export function IdentitySettings({
           </label>
           <label>
             {zh ? '主页' : 'Home URL'}
-            <input name="homeUrl" type="url" required defaultValue={item.homeUrl} />
+            <input
+              name="homeUrl"
+              type="url"
+              pattern="https?://.+"
+              required
+              defaultValue={item.homeUrl}
+            />
           </label>
           <label>
             {zh ? '分组' : 'Group'}
@@ -259,7 +265,16 @@ export function IdentitySettings({
               <button
                 className="ghost"
                 disabled={busy || item.tabs.length === 1}
-                onClick={() => command('close_tab', { target: tab.tabId })}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      zh
+                        ? '关闭标签页？未保存的内容可能丢失。'
+                        : 'Close this tab? Unsaved changes may be lost.'
+                    )
+                  )
+                    command('close_tab', { target: tab.tabId })
+                }}
               >
                 {t.close}
               </button>
@@ -293,6 +308,7 @@ export function IdentitySettings({
         </details>
       )}
       <ProxyPanel
+        zh={zh}
         t={t}
         proxy={item.proxy}
         busy={busy}

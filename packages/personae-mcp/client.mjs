@@ -1,3 +1,6 @@
+import { Agent, request } from 'node:http'
+import { diagnostic } from './diagnostics.mjs'
+export { diagnostic } from './diagnostics.mjs'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, existsSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -79,11 +82,10 @@ function readBridge() {
   try {
     info = JSON.parse(readFileSync(file, 'utf8'))
   } catch {
-    throw new Error(
-      'NO_BRIDGE: Start Personae or set PERSONAE_BRIDGE_FILE to the discovery file at ' + file
-    )
+    throw new Error('NO_BRIDGE: Discovery file unavailable.')
   }
   if (
+    !info ||
     !/^http:\/\/127\.0\.0\.1:\d+$/.test(info.bridgeUrl) ||
     typeof info.token !== 'string' ||
     !info.token
@@ -120,32 +122,129 @@ function loadSkill(section = '') {
   return { sections: Object.keys(guide), guide: Object.fromEntries(entries), tools }
 }
 
+// A dedicated loopback connection never sends the discovery token via a proxy.
+// Disallow redirects, which might otherwise disclose that token.
+const localAgent = new Agent({ keepAlive: true, maxFreeSockets: 4 })
+function bridgeRequest(body, signal) {
+  const { bridgeUrl, token } = readBridge()
+  return new Promise((resolve, reject) => {
+    const unavailable = (cause) =>
+      reject(
+        new Error(
+          'BRIDGE_UNAVAILABLE: ' +
+            (signal.aborted ? 'Request cancelled or timed out.' : 'Local connection failed.'),
+          { cause }
+        )
+      )
+    const req = request(
+      bridgeUrl + (body ? '/command' : '/info'),
+      {
+        agent: localAgent,
+        method: body ? 'POST' : 'GET',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        signal
+      },
+      async (response) => {
+        try {
+          response.setEncoding('utf8')
+          let raw = ''
+          for await (const chunk of response) raw += chunk
+          const payload = JSON.parse(raw)
+          if (response.statusCode !== 200 || payload.error) {
+            reject(new Error(payload.error || 'BRIDGE_HTTP_' + response.statusCode))
+            return
+          }
+          resolve(body ? (payload.result ?? null) : payload)
+        } catch (err) {
+          unavailable(err)
+        }
+      }
+    )
+    req.once('error', unavailable)
+    req.end(body)
+  })
+}
+
+async function doctor(signal) {
+  const started = performance.now()
+  const desktop = await bridgeRequest(undefined, signal)
+  if (typeof desktop.version !== 'string') throw new Error('INVALID_BRIDGE')
+  return {
+    connected: true,
+    clientVersion: version,
+    desktopVersion: desktop.version,
+    commands: catalog.length,
+    latencyMs: Math.round(performance.now() - started),
+    next:
+      version === desktop.version
+        ? 'list_identities'
+        : 'Versions differ. Use the client bundled with your desktop for a matching catalog.'
+  }
+}
+
+async function scoped(clientName, identity, work, options = {}) {
+  // A new owner prevents accidentally releasing an existing caller's lease.
+  const owner = createClient({ clientName })
+  const { waitMs, ttlMs } = options
+  const lease = await owner.call('acquire_session', {
+    identity,
+    ...(waitMs !== undefined ? { waitMs } : {}),
+    ...(ttlMs !== undefined ? { ttlMs } : {})
+  })
+  identity = lease.identity
+  let active = true
+  let result
+  try {
+    const call = async (name, args = {}, config) => {
+      if (!active) throw Error('SESSION_ENDED')
+      if (
+        ['acquire_session', 'release_session', 'request_takeover'].includes(name) ||
+        Object.hasOwn(args, 'identity')
+      )
+        throw Error('INVALID_ARGUMENT: session control and identity belong to withSession')
+      return owner.call(name, { ...args, identity }, config)
+    }
+    result = await work({
+      identity,
+      call,
+      batch: (commands, scope = {}) => call('act', { ...scope, commands })
+    })
+  } catch (err) {
+    active = false
+    // Preserve the original failure if a user intervention prevented release.
+    await owner.call('release_session', { identity }).catch(() => {})
+    throw err
+  }
+  active = false
+  try {
+    await owner.call('release_session', { identity })
+  } catch (err) {
+    throw Error(
+      'SESSION_CLEANUP_FAILED: Task finished. Check session status before retrying. ' + err.message,
+      { cause: err }
+    )
+  }
+  return result
+}
+
 /** Use one client per independent task. Calls never retry failed mutations. */
 export function createClient({ clientId = randomUUID(), clientName = 'Personae SDK' } = {}) {
+  if (typeof clientId !== 'string' || !clientId.trim() || clientId.length > 160)
+    throw Error('INVALID_ARGUMENT: clientId must be 1–160 characters')
   return {
     clientId,
+    withSession: (identity, work, options) => scoped(clientName, identity, work, options),
     async call(name, args = {}, options = {}) {
-      validateArgs(name, args)
-      if (name === 'load_skill') return loadSkill(args.section)
-      const { bridgeUrl, token } = readBridge()
-      let response
       try {
-        response = await fetch(bridgeUrl + '/command', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-          body: JSON.stringify({ name, args, clientId, clientName }),
-          signal: options.signal ?? AbortSignal.timeout(120000),
-          redirect: 'error'
-        })
+        validateArgs(name, args)
+        if (name === 'load_skill') return loadSkill(args.section)
+        const signal = options.signal ?? AbortSignal.timeout(name === 'doctor' ? 4000 : 120000)
+        if (name === 'doctor') return await doctor(signal)
+        return await bridgeRequest(JSON.stringify({ name, args, clientId, clientName }), signal)
       } catch (err) {
-        throw new Error('BRIDGE_UNAVAILABLE: ' + err.message + '. Check state before retrying.', {
-          cause: err
-        })
+        const { code, hint } = diagnostic(err)
+        throw Object.assign(err, { code, hint })
       }
-      const payload = await response.json()
-      if (!response.ok || payload.error)
-        throw new Error(payload.error || 'Bridge HTTP ' + response.status)
-      return payload.result ?? null
     }
   }
 }

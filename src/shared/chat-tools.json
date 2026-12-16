@@ -46,7 +46,7 @@
           },
           "frame": {
             "type": "string",
-            "description": "CSS selector of the iframe"
+            "description": "Iframe CSS selector. Chain nested frames with >>"
           },
           "compact": {
             "type": "boolean"
@@ -64,7 +64,7 @@
     "type": "function",
     "function": {
       "name": "get_text",
-      "description": "Read a CSS selector or a snapshot reference.",
+      "description": "Read page text, a CSS selector or a snapshot reference.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -74,7 +74,7 @@
           },
           "frame": {
             "type": "string",
-            "description": "CSS selector of the iframe"
+            "description": "Iframe CSS selector. Chain nested frames with >>"
           },
           "ref": {
             "type": "string"
@@ -85,9 +85,7 @@
           }
         },
         "additionalProperties": false,
-        "required": [
-          "ref"
-        ]
+        "required": []
       }
     }
   },
@@ -146,7 +144,7 @@
           },
           "frame": {
             "type": "string",
-            "description": "CSS selector of the iframe"
+            "description": "Iframe CSS selector. Chain nested frames with >>"
           },
           "selector": {
             "type": "string"
@@ -159,7 +157,8 @@
           },
           "timeoutMs": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 90000
           }
         },
         "additionalProperties": false,
@@ -181,7 +180,7 @@
           },
           "frame": {
             "type": "string",
-            "description": "CSS selector of the iframe"
+            "description": "Iframe CSS selector. Chain nested frames with >>"
           },
           "text": {
             "type": "string"
@@ -213,7 +212,7 @@
           },
           "frame": {
             "type": "string",
-            "description": "CSS selector of the iframe"
+            "description": "Iframe CSS selector. Chain nested frames with >>"
           },
           "label": {
             "type": "string"
@@ -250,7 +249,7 @@
           },
           "frame": {
             "type": "string",
-            "description": "CSS selector of the iframe"
+            "description": "Iframe CSS selector. Chain nested frames with >>"
           },
           "key": {
             "type": "string"
@@ -277,7 +276,7 @@
           },
           "frame": {
             "type": "string",
-            "description": "CSS selector of the iframe"
+            "description": "Iframe CSS selector. Chain nested frames with >>"
           },
           "x": {
             "type": "number"
@@ -305,7 +304,7 @@
           },
           "frame": {
             "type": "string",
-            "description": "CSS selector of the iframe"
+            "description": "Iframe CSS selector. Chain nested frames with >>"
           },
           "selector": {
             "type": "string"

@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
-import { createClient, catalog, version } from './client.mjs'
-import { lookup } from './catalog.mjs'
+import { createClient, catalog, diagnostic, version } from './client.mjs'
+import { lookup, validateArgs } from './catalog.mjs'
 
 const aliases = {
   'identity list': 'list_identities',
   open: 'open_identity',
+  batch: 'act',
   'tab list': 'list_tabs',
   'tab create': 'create_tab',
   'tab activate': 'activate_tab',
@@ -25,6 +26,15 @@ function kebab(value) {
   return value.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())
 }
 
+const examples = {
+  act: `personae batch --identity work --dry-run --args '{"commands":[{"name":"wait_for","args":{"selector":"main"}},{"name":"get_text","args":{"ref":"main"}}]}'`,
+  click: 'personae click --identity work --text "View report"',
+  fill: 'personae fill --identity work --label Search --text report',
+  snapshot: 'personae snapshot --identity work --since SNAPSHOT_ID',
+  acquire_session: 'personae session acquire --identity work --wait-ms 5000',
+  frame_snapshot: 'personae frame_snapshot --identity work --frame "iframe#outer >> iframe#inner"',
+  run_skill: 'personae skill run --identity work --skill-id ID --stdin'
+}
 function help(tool) {
   if (tool) {
     const { properties, required } = tool.inputSchema
@@ -41,7 +51,8 @@ function help(tool) {
     return [
       'personae ' + tool.name + '   ' + tool.description,
       ...rows,
-      'Use --args JSON or --stdin for a JSON argument object.'
+      'Use --args JSON or --stdin for a JSON argument object. --dry-run checks inputs offline.',
+      ...(examples[tool.name] ? ['', examples[tool.name]] : [])
     ].join('\n')
   }
   const rows = [
@@ -49,7 +60,9 @@ function help(tool) {
     'personae <tool> [--identity ID] [--target ID] [--session ID] [--json]',
     'personae <tool> --help    personae schema [tool]    personae --version',
     'Pass flags in kebab-case or use --args JSON / --stdin. JSON output is compact with --json.',
-    'Example: personae identity list → personae open --identity work → personae snapshot --identity work',
+    'Start: personae doctor → personae identity list → personae open --identity work',
+    'Example: personae batch --help. Validate without executing with --dry-run.',
+    'Finish: personae session release --identity work',
     'Use a distinct --session per task across shells. Default: PERSONAE_SESSION or parent process ID.'
   ]
   let last
@@ -73,6 +86,16 @@ async function main(argv) {
   if (argv[0] === 'help') return console.log(help(argv.length > 1 ? asTool(argv.slice(1)) : null))
   if (argv[0] === 'schema')
     return console.log(JSON.stringify(argv.length > 1 ? asTool(argv.slice(1)) : catalog))
+  if (argv.length === 1 || (argv.length === 2 && ['--help', '-h'].includes(argv[1]))) {
+    const group = argv[0]
+    const matches = Object.keys(aliases).filter((key) => key.startsWith(group + ' '))
+    if (matches.length)
+      return console.log(
+        matches
+          .map((key) => 'personae ' + key + '   ' + lookup(aliases[key]).description)
+          .join('\n')
+      )
+  }
   const words = [argv.shift()]
   if (argv[0] && !argv[0].startsWith('-')) words.push(argv.shift())
   const tool = asTool(words)
@@ -80,6 +103,7 @@ async function main(argv) {
     session: { type: 'string' },
     args: { type: 'string' },
     stdin: { type: 'boolean' },
+    'dry-run': { type: 'boolean' },
     json: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' }
   }
@@ -117,11 +141,27 @@ async function main(argv) {
   const clientId = values.session ?? process.env.PERSONAE_SESSION ?? 'cli-' + process.ppid
   if (!clientId.trim()) throw new Error('Provide a non-empty --session ID.')
   const client = createClient({ clientId, clientName: 'Personae CLI' })
+  if (values['dry-run']) {
+    validateArgs(tool.name, args)
+    if (tool.name === 'act' && args.commands.some((c) => typeof c === 'string'))
+      throw Error('INVALID_ARGUMENT: --dry-run supports structured steps only')
+    return console.log(
+      JSON.stringify({
+        valid: true,
+        tool: tool.name,
+        steps: args.commands?.length,
+        executed: false
+      })
+    )
+  }
   const data = await client.call(tool.name, args)
   console.log(JSON.stringify(data, null, values.json ? 0 : 2))
 }
 
 main(process.argv.slice(2)).catch((err) => {
-  console.error(JSON.stringify({ error: err.message }))
+  const detail = diagnostic(err)
+  if (err instanceof SyntaxError)
+    detail.error = 'Malformed JSON. Check --args, --stdin or JSON flags.'
+  console.error(JSON.stringify(detail))
   process.exitCode = 1
 })

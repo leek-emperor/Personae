@@ -1,3 +1,5 @@
+import { onChatStatus, cancelChat } from './chat'
+import { bindUpdates, identityChanged } from './events'
 import { dispatch } from './runtime'
 import { setupSessions, forgetSession } from './sessions'
 import { setupRemote } from './remote'
@@ -26,6 +28,9 @@ let mainWindow: BrowserWindow | null = null
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1220,
+    minWidth: 780,
+    minHeight: 540,
+    backgroundColor: '#10151d',
     height: 860,
     show: false,
     autoHideMenuBar: true,
@@ -36,12 +41,19 @@ function createWindow(): void {
     }
   })
 
-  mainWindow.on('ready-to-show', () => mainWindow?.show())
+  const win = mainWindow
+  win.once('ready-to-show', () => win.show())
+  win.once('closed', () => {
+    if (mainWindow === win) {
+      mainWindow = null
+      cancelChat()
+    }
+  })
 
   // 控制台窗口自身的外链走系统浏览器（它不是身份窗口，不受单 target 约束）
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault())
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (/^https?:\/\//i.test(details.url)) void shell.openExternal(details.url)
     return { action: 'deny' }
   })
 
@@ -76,6 +88,7 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('identity:remove', async (_e, id: string) => {
+    cancelChat(id)
     await identityManager.remove(id)
     forgetSession(id)
     return true
@@ -125,6 +138,9 @@ function registerIpc(): void {
 
   // 主界面切换语言 → 转发给所有已打开身份窗口的顶栏。
   // 顶栏是独立文档，读不到主界面的 localStorage，只能靠主进程中转。
+  ipcMain.handle('app:setTheme', (_event, theme) =>
+    identityManager.setTheme(theme === 'light' ? 'light' : 'dark')
+  )
   ipcMain.handle('app:setLanguage', (_e, lang: string) => {
     identityManager.setLanguage(lang)
   })
@@ -162,10 +178,16 @@ app.whenReady().then(async () => {
     })
   })
 
+  onChatStatus((event) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('chat:progress', event)
+  })
+  bindUpdates((topic) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(topic + ':changed')
+  })
   // 身份状态变化 → 通知渲染层
   identityManager.onChange(() => {
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('identity:changed')
+      identityChanged()
       // 有被拦截的弹窗则单独推给界面做提示（读一次即消费）
       const blocked = identityManager.takeBlockedPopup()
       if (blocked) mainWindow.webContents.send('app:popupBlocked', blocked.url)
@@ -177,14 +199,13 @@ app.whenReady().then(async () => {
   registerIpc()
   // 身份窗口顶栏的导航 IPC（后退/前进/刷新/主页/地址栏）
   identityManager.registerChromeIpc()
-  createWindow()
-
   try {
     await startAgentBridge()
   } catch (err) {
     console.error('[main] agent bridge 启动失败:', err)
   }
 
+  createWindow()
   if (debugPort)
     try {
       const port = await discoverCdpPort(8000)
@@ -197,7 +218,8 @@ app.whenReady().then(async () => {
     }
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (!mainWindow) createWindow()
+    else mainWindow.show()
   })
 })
 

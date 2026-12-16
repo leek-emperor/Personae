@@ -4,18 +4,34 @@ const bool = { type: 'boolean' }
 const num = { type: 'number' }
 const identity = { ...str, description: 'Identity ID or unique name' }
 const target = { ...str, description: 'Tab or popup ID. Defaults to active tab.' }
-const frame = { ...str, description: 'CSS selector of the iframe' }
+const frame = { ...str, description: 'Iframe CSS selector. Chain nested frames with >>' }
 const snapshotId = { ...str, description: 'Required for @eN references' }
 const page = { identity, target, frame }
-const timeoutMs = { type: 'integer', minimum: 1 }
+const timeoutMs = { type: 'integer', minimum: 1, maximum: 90000 }
+export const batchNames = [
+  'navigate',
+  'snapshot',
+  'get_url',
+  'get_text',
+  'observe',
+  'wait_for',
+  'frame_snapshot',
+  'scroll',
+  'fill',
+  'select',
+  'press',
+  'hover',
+  'click'
+]
 const commands = {
   type: 'array',
   minItems: 1,
+  maxItems: 200,
   items: {
     anyOf: [
       {
         type: 'object',
-        properties: { name: str, args: { type: 'object' } },
+        properties: { name: { ...str, enum: batchNames }, args: { type: 'object' } },
         additionalProperties: false,
         required: ['name']
       },
@@ -39,6 +55,7 @@ function tool(group, name, description, properties = {}, required = []) {
   })
 }
 
+tool('Workspace', 'doctor', 'Check the desktop connection and versions without opening any pages.')
 tool('Workspace', 'list_identities', 'Discover identity IDs and open windows. Start here.')
 tool('Workspace', 'open_identity', 'Open or focus this identity.', { identity })
 tool('Workspace', 'identity_stats', 'Inspect per-identity resource usage.', { identity })
@@ -87,13 +104,11 @@ tool(
   { ...page, compact: bool, since: str },
   ['frame']
 )
-tool(
-  'Read',
-  'get_text',
-  'Read a CSS selector or a snapshot reference.',
-  { ...page, ref: str, snapshotId },
-  ['ref']
-)
+tool('Read', 'get_text', 'Read page text, a CSS selector or a snapshot reference.', {
+  ...page,
+  ref: str,
+  snapshotId
+})
 tool('Read', 'get_url', 'Read the page URL.', { identity, target })
 tool('Read', 'screenshot', 'Capture PNG. Omit path for inline image.', {
   identity,
@@ -211,6 +226,7 @@ function validate(value, schema, path) {
   if (schema.type === 'array') {
     if (!Array.isArray(value) || value.length < (schema.minItems ?? 0))
       bad('expected a nonempty array')
+    if (value.length > schema.maxItems) bad('exceeds ' + schema.maxItems + ' steps')
     return value.forEach((v, i) => validate(v, schema.items, path + '[' + i + ']'))
   }
   if (schema.type === 'object') {
@@ -225,6 +241,7 @@ function validate(value, schema, path) {
     }
     return
   }
+  if (schema.enum && !schema.enum.includes(value)) bad('must be one of ' + schema.enum.join(', '))
   if (schema.type === 'integer' ? !Number.isInteger(value) : typeof value !== schema.type)
     bad('expected ' + schema.type)
   if (
@@ -234,8 +251,47 @@ function validate(value, schema, path) {
     bad('out of range')
 }
 
+// Reject a malformed later step before starting an earlier action. The desktop
+// validates again after translating legacy commands and resolving the target.
+function validateBatch(args) {
+  let hasSnapshot = false
+  args.commands.forEach((step, index) => {
+    if (typeof step === 'string') {
+      if (/^snapshot(?:\s|$)/.test(step.trim())) hasSnapshot = true
+      return
+    }
+    const { name, args: inner = {} } = step
+    const path = 'act step ' + (index + 1)
+    if (Object.hasOwn(inner, 'identity') || Object.hasOwn(inner, 'target'))
+      throw Error('INVALID_ARGUMENT: ' + path + ' must use the outer identity and target')
+    const input = { identity: args.identity, ...inner }
+    if (args.frame && 'frame' in lookup(name).inputSchema.properties) input.frame ??= args.frame
+    if (hasSnapshot && /^@?e\d+$/.test(input.ref)) input.snapshotId ??= 'previous'
+    try {
+      validateArgs(name, input)
+    } catch (error) {
+      throw Error(
+        'INVALID_ARGUMENT: ' + path + ' ' + error.message.replace(/^INVALID_ARGUMENT: /, '')
+      )
+    }
+    if (['snapshot', 'observe', 'frame_snapshot'].includes(name)) hasSnapshot = true
+  })
+}
+
 export function validateArgs(name, args) {
   validate(args, lookup(name).inputSchema, name)
+  for (const key of ['identity', 'target', 'frame', 'ref', 'selector', 'snapshotId', 'skillId']) {
+    if (args[key] !== undefined && !args[key].trim())
+      throw Error('INVALID_ARGUMENT: ' + name + ' requires nonempty ' + key)
+  }
   if (/^@?e\d+$/.test(args.ref) && !args.snapshotId)
     throw new Error('INVALID_ARGUMENT: include snapshotId with the ref')
+  if (name === 'click' || name === 'fill') {
+    const key = name === 'click' ? 'text' : 'label'
+    if (Boolean(args[key]?.trim()) === Boolean(args.ref))
+      throw Error('INVALID_ARGUMENT: ' + name + ' requires exactly one of ' + key + ' or ref')
+  }
+  if (name === 'wait_for' && !(args.text?.trim() || args.selector || args.url?.trim()))
+    throw Error('INVALID_ARGUMENT: wait_for requires selector, text or url')
+  if (name === 'act') validateBatch(args)
 }
