@@ -10,7 +10,7 @@ type Args = Record<string, unknown>
 type Guard = () => void
 const dialogs = new WeakMap<WebContents, unknown>()
 const watched = new WeakSet<WebContents>()
-export async function watchDialogs(wc: WebContents) {
+export async function watchDialogs(wc: WebContents): Promise<void> {
   if (watched.has(wc)) return
   const dbg = wc.debugger
   if (!dbg.isAttached()) dbg.attach('1.3')
@@ -27,8 +27,15 @@ export async function watchDialogs(wc: WebContents) {
   await dbg.sendCommand('Page.enable')
 }
 
-async function world(wc: WebContents, frame?: string) {
-  const send = (method: string, args?: Args) => wc.debugger.sendCommand(method, args)
+interface World {
+  left: number
+  top: number
+  evaluate(expression: string, byValue?: boolean): Promise<unknown>
+  run(name: string, args: Args): Promise<unknown>
+}
+async function world(wc: WebContents, frame?: string): Promise<World> {
+  const send = (method: string, args?: Args): ReturnType<Electron.Debugger['sendCommand']> =>
+    wc.debugger.sendCommand(method, args)
   const tree = await send('Page.getFrameTree')
   let frameId = tree.frameTree.frame.id
   let left = 0,
@@ -50,7 +57,7 @@ async function world(wc: WebContents, frame?: string) {
     frameId,
     worldName: 'Personae.Actions'
   })
-  async function evaluate(expression: string, byValue = true) {
+  async function evaluate(expression: string, byValue = true): Promise<unknown> {
     const { result, exceptionDetails } = await send('Runtime.evaluate', {
       expression,
       contextId,
@@ -80,7 +87,7 @@ async function world(wc: WebContents, frame?: string) {
   }
 }
 
-function legacy(command: string) {
+function legacy(command: string): { name: string; args: Args } {
   const [op, arg, ...tail] = command.trim().split(/\s+/)
   switch (op) {
     case 'snapshot':
@@ -113,7 +120,7 @@ const safeBatch = new Set([
   'hover',
   'click'
 ])
-async function batch(wc: WebContents, a: Args, guard: Guard) {
+async function batch(wc: WebContents, a: Args, guard: Guard): Promise<unknown> {
   if (!Array.isArray(a.commands) || !a.commands.length || a.commands.length > 200)
     throw Error('INVALID_BATCH')
   const steps = a.commands.map((item) => {
@@ -131,7 +138,8 @@ async function batch(wc: WebContents, a: Args, guard: Guard) {
         { frame: a.frame, snapshotId: last, ...step.args },
         guard
       )
-      if (result?.snapshotId) last = result.snapshotId
+      if (result && typeof result === 'object' && 'snapshotId' in result)
+        last = String(result.snapshotId)
       results.push(result)
       if (dialogs.has(wc)) break
     } catch (err) {
@@ -146,11 +154,17 @@ async function download(
   click: () => Promise<unknown>,
   timeout: number,
   guard: Guard
-) {
+): Promise<unknown> {
   const session = wc.session
   let item: DownloadItem | undefined
-  const listen = (_event: Electron.Event, candidate: DownloadItem, source: WebContents) => {
-    if (source === wc && !item) item = candidate
+  let finished: { state: string; path: string } | undefined
+  const listen = (_event: Electron.Event, candidate: DownloadItem, source: WebContents): void => {
+    if (source === wc && !item) {
+      item = candidate
+      item.once('done', (_, state) => {
+        finished = { state, path: candidate.getSavePath() }
+      })
+    }
   }
   session.on('will-download', listen)
   try {
@@ -158,7 +172,7 @@ async function download(
     const deadline = Date.now() + timeout
     while (Date.now() < deadline) {
       guard()
-      if (item?.isDone()) return { state: item.getState(), path: item.getSavePath() }
+      if (finished) return finished
       await sleep(100)
     }
     throw Error('DOWNLOAD_TIMEOUT: inspect downloads before retry')
@@ -167,7 +181,7 @@ async function download(
   }
 }
 
-async function operate(wc: WebContents, name: string, a: Args, guard: Guard) {
+async function operate(wc: WebContents, name: string, a: Args, guard: Guard): Promise<unknown> {
   guard()
   if (name === 'get_url') return wc.getURL()
   if (name === 'get_dialog') return dialogs.get(wc) ?? null
@@ -218,7 +232,7 @@ async function operate(wc: WebContents, name: string, a: Args, guard: Guard) {
     Math.min(90000, Number(a.timeoutMs ?? (name === 'download_file' ? 60000 : 10000)))
   )
   if (name === 'frame_snapshot' && !a.frame) throw Error('MISSING_FRAME')
-  const get = () => world(wc, a.frame ? String(a.frame) : undefined)
+  const get = (): Promise<World> => world(wc, a.frame ? String(a.frame) : undefined)
   if (name === 'wait_for') {
     if (!(a.selector || a.url || a.text)) throw Error('MISSING_CONDITION')
     const end = Date.now() + timeout
@@ -252,8 +266,9 @@ async function operate(wc: WebContents, name: string, a: Args, guard: Guard) {
   if (name === 'download_file') return download(wc, () => ctx.run(name, a), timeout, guard)
   const result = await ctx.run(name, a)
   if (['hover', 'fill', 'click', 'select'].includes(name)) {
-    const x = result.x + ctx.left,
-      y = result.y + ctx.top
+    const point = result as { x: number; y: number }
+    const x = point.x + ctx.left,
+      y = point.y + ctx.top
     if (name === 'hover') {
       guard()
       await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
@@ -264,8 +279,34 @@ async function operate(wc: WebContents, name: string, a: Args, guard: Guard) {
   return result
 }
 
-export async function pageCommand(name: string, args: Args, guard: Guard) {
+export async function pageCommand(name: string, args: Args, guard: Guard): Promise<unknown> {
   const wc = identityManager.page(String(args.identity), args.target as string | undefined)
   await watchDialogs(wc)
-  return name === 'act' ? batch(wc, args, guard) : operate(wc, name, args, guard)
+  if (name === 'handle_dialog' || name === 'get_dialog') return operate(wc, name, args, guard)
+  // Chromium suspends the triggering script until the dialog is answered. Free the
+  // lease for handle_dialog and invalidate the suspended batch before its next step.
+  let interrupted = false
+  const check = (): void => {
+    guard()
+    if (interrupted) throw Error('DIALOG_INTERRUPTED')
+  }
+  let signal: (result: unknown) => void
+  const opened = new Promise<unknown>((resolve) => {
+    signal = resolve
+  })
+  const listener = (_event: Electron.Event, event: string): void => {
+    if (event !== 'Page.javascriptDialogOpening') return
+    interrupted = true
+    signal({ interrupted: true, dialog: dialogs.get(wc) })
+  }
+  const dbg = wc.debugger
+  dbg.on('message', listener)
+  try {
+    return await Promise.race([
+      opened,
+      name === 'act' ? batch(wc, args, check) : operate(wc, name, args, check)
+    ])
+  } finally {
+    dbg.off('message', listener)
+  }
 }

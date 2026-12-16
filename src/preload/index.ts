@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
 const api = {
+  command: (name: string, args: Record<string, unknown>) =>
+    ipcRenderer.invoke('runtime:command', name, args),
   identity: {
     list: () => ipcRenderer.invoke('identity:list'),
     add: (name: string, homeUrl?: string) => ipcRenderer.invoke('identity:add', name, homeUrl),

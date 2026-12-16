@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Personae · Remote</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        background: #0b0e17;
+        color: #e8ecf4;
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+      }
+      body {
+        max-width: 600px;
+        margin: 0 auto;
+        padding: 22px;
+      }
+      h1 {
+        font-size: 24px;
+        margin-bottom: 4px;
+      }
+      h1 span {
+        color: #5b9cff;
+      }
+      p {
+        color: #aab4c8;
+      }
+      input,
+      button,
+      pre {
+        border-radius: 12px;
+        padding: 14px;
+        background: #1a2030;
+        color: inherit;
+        border: 1px solid #33405c;
+        font: inherit;
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.5;
+      }
+      input,
+      #pair {
+        width: 100%;
+        margin-bottom: 10px;
+      }
+      #pair {
+        background: #235db4;
+      }
+      #status {
+        color: #2dd4a0;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin: 10px 0;
+      }
+      .click {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 10px;
+      }
+      .click input {
+        margin: 0;
+      }
+      pre {
+        max-height: 45vh;
+        overflow: auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: 14px/1.5 monospace;
+        background: #10141f;
+      }
+      pre:empty {
+        display: none;
+      }
+    </style>
+    <script type="module" src="./controller.mjs"></script>
+  </head>
+  <body>
+    <h1>Personae <span>Remote</span></h1>
+    <p id="description">
+      Use the code on your desktop. Approve each read or click on that computer.
+    </p>
+    <div id="link">
+      <input
+        id="code"
+        type="password"
+        aria-label="Pairing code"
+        placeholder="Pairing code"
+        autocomplete="off"
+        maxlength="32"
+      />
+      <button id="pair">Pair device</button>
+    </div>
+    <p id="status" role="status"></p>
+    <p id="activity" aria-live="polite"></p>
+    <section hidden id="connected">
+      <div class="grid">
+        <button data-action="snapshot">Page structure</button>
+        <button data-action="get_url">Current URL</button>
+        <button data-action="get_text">Page text</button>
+        <button data-action="request_takeover">Ask for help</button>
+      </div>
+      <div class="click">
+        <input
+          id="text"
+          aria-label="Button label"
+          placeholder="Button label"
+          maxlength="120"
+          autocomplete="off"
+        />
+        <button data-action="click">Click</button>
+      </div>
+      <pre id="result"></pre>
+      <div class="grid">
+        <button data-action="release_session">Release control</button>
+        <button id="stop">Disconnect</button>
+      </div>
+    </section>
+  </body>
+</html>

@@ -80,6 +80,7 @@ export type InstallResult = {
 }
 
 export type Api = {
+  command: <T = unknown>(name: string, args: Record<string, unknown>) => Promise<T>
   identity: {
     list: () => Promise<IdentityState[]>
     add: (name: string, homeUrl?: string) => Promise<IdentityState>

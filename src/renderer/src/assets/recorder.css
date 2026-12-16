@@ -1,0 +1,99 @@
+.rec {
+  width: min(650px, 92vw);
+  max-height: 86vh;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  padding: 0 22px 18px;
+  color: var(--fg);
+  background: var(--panel);
+  overflow-wrap: anywhere;
+  box-shadow: 0 24px 60px #0005;
+}
+.rec::backdrop {
+  background: #020616aa;
+  backdrop-filter: blur(3px);
+}
+.rec header,
+.rec footer,
+.rec-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rec header {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+  font-size: 17px;
+  z-index: 1;
+}
+.rec fieldset {
+  padding: 0;
+  margin: 0;
+  border: none;
+  min-width: 0;
+}
+.rec section {
+  padding: 16px;
+  margin-top: 16px;
+  background: var(--panel-2);
+  border-radius: var(--r);
+}
+.rec h3 {
+  font-size: 15px;
+  margin: 16px 0 6px;
+}
+.rec section h3 {
+  margin-top: 0;
+}
+.rec p,
+.rec label,
+.rec small {
+  color: var(--fg-2);
+}
+.rec label,
+.rec small {
+  display: block;
+  margin: 6px 0;
+  font-size: 12px;
+}
+.rec input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+.rec footer {
+  justify-content: flex-end;
+  padding-top: 15px;
+}
+.rec-step {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.rec-step > div {
+  flex: 1;
+  min-width: 125px;
+}
+.rec-step > label {
+  width: 155px;
+}
+.rec-step details {
+  width: 100%;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.rec-step summary {
+  cursor: pointer;
+}
+.rec-trigger.rec-live,
+.rec .rec-live {
+  color: var(--bad);
+}
+.rec .rec-notice {
+  color: var(--warn);
+  margin: 10px 0 0;
+}

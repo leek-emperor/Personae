@@ -1,6 +1,6 @@
 // Runs only in an isolated Chromium world. Keep all closures local to this function.
 // Weak keys give a DOM node a stable number until navigation, even after list reordering.
-export function inPage(name: string, a: Record<string, string>, nonce: string) {
+export function inPage(name: string, a: Record<string, string>, nonce: string): unknown {
   type Entry = { ref: string; role: string; name: string; disabled: boolean; checked?: boolean }
   const w = window as Window & {
     personae?: {
@@ -16,12 +16,13 @@ export function inPage(name: string, a: Record<string, string>, nonce: string) {
   })
   const selector =
     'a[href],button,input:not([type=hidden]),textarea,select,summary,[contenteditable=true],[role],[tabindex]'
-  const visible = (e: HTMLElement) =>
+  const visible = (e: HTMLElement): boolean =>
     e.getClientRects().length > 0 &&
     getComputedStyle(e).visibility === 'visible' &&
     !e.closest('[inert],[aria-hidden="true"]')
-  const all = (q: string) => Array.from(document.querySelectorAll<HTMLElement>(q)).filter(visible)
-  const one = (els: HTMLElement[]) => {
+  const all = (q: string): HTMLElement[] =>
+    Array.from(document.querySelectorAll<HTMLElement>(q)).filter(visible)
+  const one = (els: HTMLElement[]): HTMLElement => {
     if (els.length !== 1) throw Error(els.length ? 'AMBIGUOUS_ELEMENT' : 'ELEMENT_NOT_FOUND')
     return els[0]
   }

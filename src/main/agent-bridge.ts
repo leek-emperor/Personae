@@ -7,16 +7,7 @@ import { dispatch } from './runtime'
 import { randomBytes } from 'node:crypto'
 const token = randomBytes(32).toString('hex')
 
-/**
- * Agent 接入层。
- *
- * 职责：把「身份 → CDP target」这层只有主进程知道的映射，暴露给外部 agent
- * （codex / claude code）。agent-browser 本身不认识 partition，必须靠这个
- * 映射才能定位到正确的身份窗口。
- *
- * 同时把捆绑的 agent-browser 路径、推荐命令一并给出，避免 agent 猜。
- */
-
+// One process-local token per launch. Action routing stays inside Electron.
 const HOST = '127.0.0.1'
 let server: http.Server | null = null
 let boundPort = 0

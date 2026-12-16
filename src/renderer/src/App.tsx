@@ -7,23 +7,11 @@ import type {
   McpSetupInfo
 } from '../../preload/types'
 import { buildAgentPrompt } from './agent-prompt'
-import { identityColor } from '../../shared/colors'
 import { DICTS, detectLang, saveLang, type Lang } from './i18n'
-import { ProxyPanel } from './ProxyPanel'
-
-/**
- * 从 URL 取 host 用于展示。
- * 必须容错：currentUrl 可能是 about:blank、data: 或加载中途的残缺值，
- * 直接 new URL() 抛异常会让整个渲染树崩掉。
- */
-function hostOf(url: string): string | null {
-  try {
-    const h = new URL(url).host
-    return h || null
-  } catch {
-    return null
-  }
-}
+import { Workspace } from './Workspace'
+import { Activity } from './Activity'
+import { useDashboard } from './useDashboard'
+import './assets/workspace.css'
 
 function App(): React.JSX.Element {
   const [identities, setIdentities] = useState<IdentityState[]>([])
@@ -31,8 +19,8 @@ function App(): React.JSX.Element {
   const [mcp, setMcp] = useState<McpSetupInfo | null>(null)
   const [installed, setInstalled] = useState<InstallResult | null>(null)
   const [targets, setTargets] = useState<CdpTarget[] | null>(null)
-  const [name, setName] = useState('')
-  const [homeUrl, setHomeUrl] = useState('https://www.baidu.com')
+  const [view, setView] = useState<'workspace' | 'activity' | 'connect'>('workspace')
+  const { dashboard, refreshDashboard, dashboardError } = useDashboard()
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
@@ -52,7 +40,6 @@ function App(): React.JSX.Element {
     setLang(next)
     saveLang(next)
     document.documentElement.lang = next === 'zh' ? 'zh-CN' : 'en'
-    void window.api.app.setLanguage(next)
   }, [])
 
   useEffect(() => {
@@ -117,29 +104,6 @@ function App(): React.JSX.Element {
     setTimeout(() => setCopied((c) => (c === key ? null : c)), 2000)
   }
 
-  const add = async (): Promise<void> => {
-    setErr(null)
-    try {
-      await window.api.identity.add(name, homeUrl)
-      setName('')
-    } catch (e) {
-      setErr(String(e))
-    }
-  }
-
-  const act = async (id: string, fn: () => Promise<unknown>): Promise<void> => {
-    setBusy(id)
-    setErr(null)
-    try {
-      await fn()
-    } catch (e) {
-      setErr(String(e))
-    } finally {
-      setBusy(null)
-      void refresh()
-    }
-  }
-
   const loadTargets = async (): Promise<void> => {
     const r = await window.api.agent.targets()
     if (r.error) setErr(r.error)
@@ -161,9 +125,15 @@ function App(): React.JSX.Element {
     }
   }
 
-  const bin = info?.agentBrowserPath ?? 'agent-browser'
+  const zh = lang === 'zh'
+  const waiting = dashboard?.sessions.filter((s) => s.status === 'waiting_user').length ?? 0
+  const panes = {
+    workspace: zh ? '浏览器工作台' : 'Workspace',
+    activity: zh ? '操作历史' : 'Activity',
+    connect: zh ? '接入与诊断' : 'Connections'
+  }
   const port = info?.cdpPort ?? null
-  const ready = port !== null
+  const ready = (info?.bridgePort ?? 0) > 0
   const openCount = identities.filter((i) => i.isOpen).length
   const prompt = mcp ? buildAgentPrompt(mcp, identities, lang) : ''
 
@@ -181,9 +151,9 @@ function App(): React.JSX.Element {
             Personae <em>{t.tagline}</em>
           </h1>
           <p className="sub">
-            {t.intro1}
-            <code>persist:</code>
-            {t.intro2}
+            {zh
+              ? '为每个身份独立保存登录状态，随时接管 Agent 操作。'
+              : 'Keep sign-ins separate and take over from an agent at any time.'}
           </p>
         </div>
 
@@ -216,8 +186,16 @@ function App(): React.JSX.Element {
           </span>
         </div>
         <div className="stat">
-          <b>{t.cdpPort}</b>
-          <span>{port ?? '—'}</span>
+          <b>{zh ? '控制会话' : 'Sessions'}</b>
+          <span>
+            {dashboard?.sessions.length ?? '—'}
+            {waiting > 0 && (
+              <strong className="ws-warning">
+                {' '}
+                · {waiting} {zh ? '待处理' : 'need help'}
+              </strong>
+            )}
+          </span>
         </div>
         <div className="stat">
           <b>{t.identitiesLabel}</b>
@@ -248,317 +226,194 @@ function App(): React.JSX.Element {
 
       {err && <div className="err">{err}</div>}
 
-      {/* ── 身份 ───────────────────────────────────────────── */}
-      <section className="card">
-        <h2>
-          {t.browserIdentities}
-          <span className="count">{identities.length}</span>
-        </h2>
-
-        <div className="row" style={{ marginBottom: identities.length ? 14 : 0 }}>
-          <input
-            placeholder={t.namePlaceholder}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && void add()}
-          />
-          <input
-            placeholder={t.homeUrlPlaceholder}
-            value={homeUrl}
-            onChange={(e) => setHomeUrl(e.target.value)}
-            style={{ flex: 1.3 }}
-          />
-          <button className="primary" onClick={() => void add()}>
-            {t.addIdentity}
+      <nav className="ws-nav" aria-label={zh ? '主导航' : 'Main navigation'}>
+        {(Object.keys(panes) as (keyof typeof panes)[]).map((key) => (
+          <button
+            key={key}
+            aria-current={view === key ? 'page' : undefined}
+            onClick={() => setView(key)}
+          >
+            {panes[key]}
+            {key === 'workspace' && waiting > 0 && <b>{waiting}</b>}
           </button>
+        ))}
+      </nav>
+      {dashboardError && (
+        <div className="err" role="alert">
+          {dashboardError}
         </div>
+      )}
+      <div hidden={view !== 'workspace'}>
+        <Workspace
+          identities={identities}
+          dashboard={dashboard}
+          lang={lang}
+          refresh={() => Promise.all([refresh(), refreshDashboard()]).then(() => undefined)}
+        />
+      </div>
+      {view === 'activity' && (
+        <Activity
+          identities={identities}
+          lang={lang}
+          dashboard={dashboard}
+          refresh={refreshDashboard}
+        />
+      )}
+      <div hidden={view !== 'connect'}>
+        {/* ── Agent 接入 ─────────────────────────────────────── */}
+        <section className="card">
+          <h2>{t.agentSection}</h2>
+          {mcp ? (
+            <>
+              <p className="hint">
+                {t.noInstallNeeded1}
+                <strong>{t.noInstallNeeded2}</strong>
+                {t.noInstallNeeded3}
+              </p>
 
-        {identities.length === 0 ? (
-          <div className="empty">
-            <b>{t.emptyTitle}</b>
-            {t.emptyHint}
-          </div>
-        ) : (
-          <div className="list">
-            {identities.map((it, idx) => {
-              const sessionName = `identity_${it.id}`
-              // 颜色取自共享色板，和该身份窗口顶栏的色点是同一个值 ——
-              // 用户切窗口时靠颜色就能认出自己在哪个身份里。
-              const color = identityColor(idx)
-              return (
-                <div
-                  key={it.id}
-                  className={`item ${it.isOpen ? 'open' : ''}`}
-                  style={{ '--idc': color } as React.CSSProperties}
-                >
-                  <div className="item-head">
-                    <div className="id-name">
-                      <span className={`dot ${it.isOpen ? 'on' : ''}`} />
-                      <strong>{it.name}</strong>
-                      <span className={`badge ${it.isOpen ? 'on' : ''}`}>
-                        {it.isOpen ? t.live : t.idle}
-                      </span>
-                      {it.proxy && (
-                        <span
-                          className="badge proxy"
-                          title={`${it.proxy.scheme}://${it.proxy.host}:${it.proxy.port}`}
-                        >
-                          {t.proxyBadge(it.proxy.scheme)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="row">
-                      <button
-                        className="primary"
-                        disabled={busy === it.id}
-                        onClick={() => void act(it.id, () => window.api.identity.open(it.id))}
-                      >
-                        {it.isOpen ? t.focus : t.openWindow}
-                      </button>
-                      <button
-                        className="ghost"
-                        disabled={!it.isOpen || busy === it.id}
-                        onClick={() => void act(it.id, () => window.api.identity.close(it.id))}
-                      >
-                        {t.close}
-                      </button>
-                      <button
-                        className="danger"
-                        disabled={busy === it.id}
-                        onClick={() => void act(it.id, () => window.api.identity.remove(it.id))}
-                      >
-                        {t.remove}
-                      </button>
-                    </div>
-                  </div>
-
-                  <table className="kv small">
-                    <tbody>
-                      <tr>
-                        <th>partition</th>
-                        <td>
-                          <code>{it.partition}</code>
-                        </td>
-                      </tr>
-                      <tr>
-                        <th>targetId</th>
-                        <td>
-                          {it.targetId ? (
-                            <code>{it.targetId}</code>
-                          ) : (
-                            <span className="dim">{t.targetIdPending}</span>
-                          )}
-                        </td>
-                      </tr>
-                      <tr>
-                        <th>{t.currentPage}</th>
-                        <td className="ellip">
-                          {it.title ? (
-                            <>
-                              {it.title}
-                              {it.currentUrl && hostOf(it.currentUrl) && (
-                                <span className="dim"> · {hostOf(it.currentUrl)}</span>
-                              )}
-                            </>
-                          ) : it.currentUrl ? (
-                            <code>{it.currentUrl}</code>
-                          ) : (
-                            <span className="dim">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-
-                  <ProxyPanel
-                    t={t}
-                    proxy={it.proxy}
-                    busy={busy === it.id}
-                    onSave={(input) => act(it.id, () => window.api.identity.setProxy(it.id, input))}
-                    onClear={() => act(it.id, () => window.api.identity.clearProxy(it.id))}
-                    onTest={() => window.api.identity.testProxy(it.id)}
-                  />
-
-                  {it.isOpen && it.targetId && (
-                    <details>
-                      <summary>{t.manualSummary}</summary>
-                      <pre className="cmd">
-                        {[
-                          t.cmdPreferMcp,
-                          ``,
-                          t.cmdManual,
-                          `"${bin}" --session ${sessionName} --cdp ${port ?? '<port>'} \\`,
-                          `  --no-pin-tab batch "tab ${it.targetId}" "snapshot -i"`,
-                          ``,
-                          t.cmdPitfalls,
-                          t.cmdPitfall1a,
-                          t.cmdPitfall1b,
-                          t.cmdPitfall2a,
-                          t.cmdPitfall2b
-                        ].join('\n')}
-                      </pre>
-                    </details>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* ── Agent 接入 ─────────────────────────────────────── */}
-      <section className="card">
-        <h2>{t.agentSection}</h2>
-        {mcp ? (
-          <>
-            <p className="hint">
-              {t.noInstallNeeded1}
-              <strong>{t.noInstallNeeded2}</strong>
-              {t.noInstallNeeded3}
-            </p>
-
-            <div className="row">
-              <button
-                className="primary"
-                disabled={busy === 'mcp'}
-                onClick={() => void installCodex()}
-              >
-                {mcp.codexInstalled ? t.rewriteCodex : t.installCodex}
-              </button>
-              <button className="ghost" onClick={() => void copy('toml', mcp.codexToml)}>
-                {t.copyToml}
-              </button>
-              <button className="ghost" onClick={() => void copy('claude', mcp.claudeCommand)}>
-                {t.copyClaude}
-              </button>
-              {(copied === 'toml' || copied === 'claude') && (
-                <span className="copied">{t.copied}</span>
-              )}
-            </div>
-
-            {installed && (
-              <div className={installed.ok ? 'note ok' : 'note bad-note'}>
-                {installed.ok
-                  ? `${
-                      installed.action === 'created'
-                        ? t.installedCreated
-                        : installed.action === 'updated'
-                          ? t.installedUpdated
-                          : t.installedUnchanged
-                    }${installed.backup ? t.backupNote : ''}${t.restartCodex}`
-                  : t.installFailed(String(installed.error))}
-              </div>
-            )}
-
-            {/* 本项目最独特的部分：一段能让 agent 自己接入、自己理解能力边界的 prompt */}
-            <div className="agent-block">
-              <h3>{t.selfServeTitle}</h3>
-              <p>{t.selfServeHint}</p>
-              <pre className="prompt">{prompt}</pre>
               <div className="row">
-                <button className="primary" onClick={() => void copy('prompt', prompt)}>
-                  {t.copyPrompt}
+                <button
+                  className="primary"
+                  disabled={busy === 'mcp'}
+                  onClick={() => void installCodex()}
+                >
+                  {mcp.codexInstalled ? t.rewriteCodex : t.installCodex}
                 </button>
-                {copied === 'prompt' && <span className="copied">{t.copiedGoPaste}</span>}
+                <button className="ghost" onClick={() => void copy('toml', mcp.codexToml)}>
+                  {t.copyToml}
+                </button>
+                <button className="ghost" onClick={() => void copy('claude', mcp.claudeCommand)}>
+                  {t.copyClaude}
+                </button>
+                {(copied === 'toml' || copied === 'claude') && (
+                  <span className="copied">{t.copied}</span>
+                )}
               </div>
-            </div>
 
-            <details>
-              <summary>{t.detailsSummary}</summary>
-              <table className="kv" style={{ marginTop: 10 }}>
-                <tbody>
-                  <tr>
-                    <th>{t.codexConfigRow}</th>
-                    <td>
-                      {mcp.codexInstalled ? (
-                        <span className="ok-txt">{t.configured}</span>
-                      ) : (
-                        <span className="dim">{t.notConfigured}</span>
-                      )}{' '}
-                      <code className="path">{mcp.codexConfigPath}</code>
-                    </td>
-                  </tr>
-                  <tr>
-                    <th>{t.mcpScript}</th>
-                    <td>
-                      {mcp.scriptExists ? '' : <span className="bad">{t.missing}</span>}
-                      <code className="path">{mcp.scriptPath}</code>
-                    </td>
-                  </tr>
-                  <tr>
-                    <th>{t.runtime}</th>
-                    <td>
-                      <code className="path">{mcp.nodeRuntime}</code>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-              <pre className="cmd">{mcp.codexToml}</pre>
-              <pre className="cmd">{mcp.claudeCommand}</pre>
-            </details>
-          </>
-        ) : (
-          <p className="dim">{t.loading}</p>
-        )}
-      </section>
+              {installed && (
+                <div className={installed.ok ? 'note ok' : 'note bad-note'}>
+                  {installed.ok
+                    ? `${
+                        installed.action === 'created'
+                          ? t.installedCreated
+                          : installed.action === 'updated'
+                            ? t.installedUpdated
+                            : t.installedUnchanged
+                      }${installed.backup ? t.backupNote : ''}${t.restartCodex}`
+                    : t.installFailed(String(installed.error))}
+                </div>
+              )}
 
-      {/* ── 运行时诊断 ─────────────────────────────────────── */}
-      <section className="card">
-        <h2>{t.runtimeSection}</h2>
-        {info ? (
-          <table className="kv">
-            <tbody>
-              <tr>
-                <th>{t.cdpPort}</th>
-                <td>
-                  {port ? (
-                    <code>{port}</code>
-                  ) : (
-                    <span className="bad">
-                      {t.notReady} {info.cdpError ? `— ${info.cdpError}` : ''}
-                    </span>
-                  )}
-                </td>
-              </tr>
-              <tr>
-                <th>Bridge</th>
-                <td>
-                  <code className="path">{info.bridgeUrl}/info</code>
-                </td>
-              </tr>
-              <tr>
-                <th>{t.discoveryFile}</th>
-                <td>
-                  <code className="path">{info.bridgeFile}</code>
-                </td>
-              </tr>
-              <tr>
-                <th>agent-browser</th>
-                <td>
-                  <code className="path">{info.agentBrowserPath}</code>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        ) : (
-          <p className="dim">{t.loading}</p>
-        )}
-        <div className="row">
-          <button className="ghost" onClick={() => void loadTargets()}>
-            {t.viewRawTargets}
-          </button>
-          <button className="ghost" onClick={() => void refresh()}>
-            {t.refresh}
-          </button>
-        </div>
-        {targets && (
-          <pre className="targets">
-            {targets.length
-              ? targets.map((t) => `[${t.type}] ${t.id}\n  ${t.title}\n  ${t.url}`).join('\n\n')
-              : t.noTargets}
-          </pre>
-        )}
-      </section>
+              {/* 本项目最独特的部分：一段能让 agent 自己接入、自己理解能力边界的 prompt */}
+              <div className="agent-block">
+                <h3>{t.selfServeTitle}</h3>
+                <p>{t.selfServeHint}</p>
+                <pre className="prompt">{prompt}</pre>
+                <div className="row">
+                  <button className="primary" onClick={() => void copy('prompt', prompt)}>
+                    {t.copyPrompt}
+                  </button>
+                  {copied === 'prompt' && <span className="copied">{t.copiedGoPaste}</span>}
+                </div>
+              </div>
+
+              <details>
+                <summary>{t.detailsSummary}</summary>
+                <table className="kv" style={{ marginTop: 10 }}>
+                  <tbody>
+                    <tr>
+                      <th>{t.codexConfigRow}</th>
+                      <td>
+                        {mcp.codexInstalled ? (
+                          <span className="ok-txt">{t.configured}</span>
+                        ) : (
+                          <span className="dim">{t.notConfigured}</span>
+                        )}{' '}
+                        <code className="path">{mcp.codexConfigPath}</code>
+                      </td>
+                    </tr>
+                    <tr>
+                      <th>{t.mcpScript}</th>
+                      <td>
+                        {mcp.scriptExists ? '' : <span className="bad">{t.missing}</span>}
+                        <code className="path">{mcp.scriptPath}</code>
+                      </td>
+                    </tr>
+                    <tr>
+                      <th>{t.runtime}</th>
+                      <td>
+                        <code className="path">{mcp.nodeRuntime}</code>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+                <pre className="cmd">{mcp.codexToml}</pre>
+                <pre className="cmd">{mcp.claudeCommand}</pre>
+              </details>
+            </>
+          ) : (
+            <p className="dim">{t.loading}</p>
+          )}
+        </section>
+
+        {/* ── 运行时诊断 ─────────────────────────────────────── */}
+        <section className="card">
+          <h2>{t.runtimeSection}</h2>
+          {info ? (
+            <table className="kv">
+              <tbody>
+                <tr>
+                  <th>{t.cdpPort}</th>
+                  <td>
+                    {port ? (
+                      <code>{port}</code>
+                    ) : (
+                      <span className="dim">
+                        {zh ? '外部 CDP 未启用' : 'External CDP disabled'}
+                      </span>
+                    )}
+                  </td>
+                </tr>
+                <tr>
+                  <th>Bridge</th>
+                  <td>
+                    <code className="path">{info.bridgeUrl}/info</code>
+                  </td>
+                </tr>
+                <tr>
+                  <th>{t.discoveryFile}</th>
+                  <td>
+                    <code className="path">{info.bridgeFile}</code>
+                  </td>
+                </tr>
+                <tr>
+                  <th>agent-browser</th>
+                  <td>
+                    <code className="path">{info.agentBrowserPath}</code>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          ) : (
+            <p className="dim">{t.loading}</p>
+          )}
+          <div className="row">
+            <button disabled={!port} className="ghost" onClick={() => void loadTargets()}>
+              {t.viewRawTargets}
+            </button>
+            <button className="ghost" onClick={() => void refresh()}>
+              {t.refresh}
+            </button>
+          </div>
+          {targets && (
+            <pre className="targets">
+              {targets.length
+                ? targets.map((t) => `[${t.type}] ${t.id}\n  ${t.title}\n  ${t.url}`).join('\n\n')
+                : t.noTargets}
+            </pre>
+          )}
+        </section>
+      </div>
     </div>
   )
 }

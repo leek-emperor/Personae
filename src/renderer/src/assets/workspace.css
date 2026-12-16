@@ -1,0 +1,308 @@
+/* Dashboard-specific layout. Keep existing modal and browser chrome themes separate. */
+:root {
+  --dim: #93a1bc;
+  --dim-2: #7c8baa;
+}
+.wrap {
+  padding-top: 25px;
+}
+.masthead {
+  margin-bottom: 19px;
+}
+.statusbar {
+  margin-bottom: 15px;
+}
+.ws-nav {
+  display: flex;
+  gap: 20px;
+  border-bottom: 1px solid var(--line-strong);
+  margin-bottom: 17px;
+  overflow: auto;
+}
+.ws-nav button {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 10px 3px;
+  border-radius: 0;
+  color: var(--fg-2);
+  font-size: 14px;
+}
+.ws-nav button[aria-current='page'] {
+  border-bottom-color: var(--acc);
+  color: var(--fg);
+  font-weight: 650;
+}
+.ws-nav b {
+  margin-left: 8px;
+  border-radius: 4px;
+  padding: 1px 5px;
+  background: var(--warn);
+  font: 600 11px var(--mono);
+  color: var(--bg);
+}
+.ws-heading {
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.ws-heading h2 {
+  font-size: 16px;
+  margin: 0;
+  font-weight: 600;
+}
+.ws-heading h2 span {
+  font: 12px var(--mono);
+  color: var(--dim);
+  margin-left: 8px;
+}
+.ws-create,
+.ws-bulk,
+.ws-filter {
+  margin: 0 0 14px;
+}
+.ws-heading:last-child,
+.ws-create:last-child {
+  margin-bottom: 0;
+}
+.ws-filter select {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 13px;
+  max-width: 180px;
+  padding: 8px 11px;
+  border-radius: 8px;
+}
+.ws-select {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--fg-2);
+  cursor: pointer;
+  min-width: 0;
+}
+.ws-select input[type='checkbox'] {
+  flex: none;
+  margin: 0 2px 0 0;
+  min-width: 0;
+  height: 15px;
+  width: 15px;
+  accent-color: var(--acc);
+  cursor: pointer;
+}
+.ws-select strong {
+  color: var(--fg);
+}
+.ws-filter .ws-select {
+  margin: 0 6px 0 2px;
+}
+.ws-fields,
+.ws-bulk {
+  background: var(--bg-2);
+  padding: 12px;
+  border-radius: 8px;
+}
+.ws-bulk strong {
+  margin-right: auto;
+  color: var(--acc);
+  font-size: 13px;
+}
+.ws-item {
+  padding: 13px 16px;
+}
+.ws-item:hover {
+  transform: none;
+}
+.ws-item > .item-head {
+  margin-bottom: 5px;
+}
+.ws-item > .item-head > .id-name {
+  flex: 1 1 190px;
+  flex-wrap: wrap;
+}
+.ws-item > .item-head > .id-name label {
+  max-width: 100%;
+}
+.ws-item > .item-head > .row button,
+.ws-session button,
+.ws-line button {
+  padding: 6px 10px;
+}
+.ws-meta {
+  color: var(--fg-2);
+  font-size: 12px;
+  padding-left: 24px;
+  overflow-wrap: anywhere;
+}
+.ws-meta .ellip {
+  color: var(--dim);
+  flex: 1 1 120px;
+}
+.ws-tag {
+  background: color-mix(in srgb, var(--idc) 10%, transparent);
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: var(--idc);
+}
+.ws-warning,
+.ws-item .ws-login {
+  color: var(--warn);
+}
+.ws-item .ws-login {
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+}
+.ws-session {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--bg-2);
+  font-size: 12px;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+.ws-session b {
+  color: var(--ok);
+}
+.ws-session.manual b {
+  color: var(--acc);
+}
+.ws-session.paused b,
+.ws-session.waiting_user b {
+  color: var(--warn);
+}
+.ws-session p {
+  margin: 0;
+  width: 100%;
+  order: 1;
+}
+.ws-session small,
+.ws-line small,
+.ws-account small {
+  color: var(--dim);
+  font-size: 11px;
+}
+.ws-session code:empty {
+  display: none;
+}
+.ws-item > .err {
+  margin: 10px 0 0;
+}
+.ws-settings,
+.ws-chat {
+  margin-top: 12px;
+}
+.ws-settings summary {
+  font-size: 13px;
+}
+.ws-settings details[open] > summary {
+  margin-bottom: 10px;
+}
+.ws-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  align-items: end;
+}
+.ws-fields label {
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.ws-fields input {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  margin-top: 5px;
+}
+.ws-favorites,
+.ws-account {
+  margin-top: 12px;
+}
+.ws-line {
+  border-bottom: 1px solid var(--line);
+  padding: 7px 0;
+  font-size: 12px;
+}
+.ws-line > span {
+  flex: 1 1 130px;
+}
+.ws-permissions {
+  gap: 18px;
+}
+.ws-settings dl > div {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+}
+.ws-settings dt {
+  width: 84px;
+  color: var(--dim);
+}
+.ws-settings dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ws-table {
+  overflow: auto;
+}
+.ws-table table {
+  font-size: 12px;
+  width: 100%;
+  border-collapse: collapse;
+}
+.ws-table th,
+.ws-table td {
+  padding: 9px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+.ws-table td {
+  overflow-wrap: anywhere;
+  min-width: 85px;
+}
+.ws-table th {
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.ws-table td:first-child,
+.ws-table td:nth-child(5) {
+  font: 11px var(--mono);
+  white-space: nowrap;
+  color: var(--dim);
+}
+@media (max-width: 660px) {
+  .ws-fields {
+    grid-template-columns: 1fr;
+  }
+  .ws-item > .item-head > .row {
+    gap: 5px;
+  }
+  .ws-item > .item-head {
+    gap: 8px;
+  }
+  .ws-meta {
+    padding-left: 0;
+  }
+  .ws-nav {
+    gap: 12px;
+  }
+  .ws-card {
+    padding: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse,
+  .card,
+  .masthead,
+  .err {
+    animation: none;
+  }
+}
