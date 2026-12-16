@@ -8,39 +8,36 @@
     />
     <title>Navigation</title>
     <style>
-      /* 顶栏视觉与主界面同源：深蓝黑底、同一套强调色。
-         注意这里不能用主界面那两个 woff2 —— 顶栏是独立文档，
-         再各自加载一份字体不划算，而且导航栏内容以中文和符号为主，
-         系统字体已经够好。 */
+      /* Independent document. Match the workspace palette without loading web fonts. */
       :root {
         --h: 80px;
-        --bg: #141926;
-        --bg2: #0b0e17;
-        --fg: #e8ecf4;
-        --dim: #6b7690;
-        --line: #232b3d;
-        --line-2: #33405c;
-        --accent: #4ee0bd;
-        --strip: #0b101d;
-        --button: #202b42;
-        --hover: #263448;
-        --muted: #aab5ce;
-        --warning: #ffbf79;
-        --star: #ffdf85;
+        --bg: #27282b;
+        --bg2: #1d1e21;
+        --fg: #f2f3f5;
+        --dim: #a6abb3;
+        --line: #36383c;
+        --line-2: #4c4f55;
+        --accent: #96baff;
+        --strip: #191a1c;
+        --button: #35373a;
+        --hover: #414448;
+        --muted: #c4c7cc;
+        --warning: #f0b575;
+        --star: #eac277;
         color-scheme: dark;
       }
       :root[data-theme='light'] {
         --bg: #fff;
-        --bg2: #f2f6fa;
-        --fg: #152833;
-        --dim: #627285;
-        --line: #dce4ea;
-        --line-2: #cddde4;
-        --accent: #007c6a;
-        --strip: #e4edf2;
-        --button: #e6f0f2;
-        --hover: #d5e8eb;
-        --muted: #455b68;
+        --bg2: #f2f3f5;
+        --fg: #212326;
+        --dim: #666b72;
+        --line: #e2e4e7;
+        --line-2: #cfd2d8;
+        --accent: #275dab;
+        --strip: #e9eaed;
+        --button: #e5e7eb;
+        --hover: #dcdfe4;
+        --muted: #4c5058;
         --warning: #a74c00;
         --star: #996100;
         color-scheme: light;
@@ -66,7 +63,8 @@
         background: var(--bg);
         border-bottom: 1px solid var(--line);
         font:
-          13px -apple-system,
+          13px system-ui,
+          -apple-system,
           BlinkMacSystemFont,
           'PingFang SC',
           sans-serif;
@@ -109,10 +107,10 @@
         height: 30px;
         padding: 0 13px;
         border: 1px solid var(--line);
-        border-radius: 15px;
+        border-radius: 7px;
         background: var(--bg2);
         color: var(--fg);
-        font-size: 12.5px;
+        font: inherit;
         outline: none;
         transition:
           border-color 0.15s,
@@ -135,8 +133,8 @@
         align-items: center;
         gap: 6px;
         max-width: 170px;
-        padding: 4px 11px 4px 9px;
-        border-radius: 15px;
+        padding: 5px 10px;
+        border-radius: 7px;
         background: var(--button);
         border: 1px solid var(--line-2);
         font-size: 11.5px;
@@ -168,7 +166,7 @@
         bottom: 0;
         height: 2px;
         width: 0;
-        background: linear-gradient(90deg, var(--accent), #439aff);
+        background: var(--accent);
         opacity: 0;
         transition:
           width 0.25s ease-out,
@@ -196,7 +194,7 @@
       }
       #tabs {
         display: flex;
-        gap: 3px;
+        gap: 2px;
         min-width: 0;
         overflow-x: auto;
         scrollbar-width: none;
@@ -204,15 +202,22 @@
       .tab {
         display: flex;
         align-items: center;
-        flex: 0 1 205px;
+        flex: 0 1 clamp(146px, 17vw, 214px);
+        transition: background 0.14s;
         min-width: 94px;
-        max-width: 205px;
+        max-width: 214px;
         border-radius: 8px 8px 0 0;
         color: var(--muted);
       }
       .tab[aria-current='true'] {
         color: var(--fg);
         background: var(--bg);
+      }
+      .tab:not([aria-current='true']):hover {
+        background: var(--button);
+      }
+      .tab-name:hover:not(:disabled) {
+        background: none;
       }
       .tab[aria-current='true'] .tab-name {
         font-weight: 600;
@@ -273,9 +278,9 @@
         color: var(--fg);
         cursor: pointer;
       }
-      #favorite {
+      #favorite[aria-pressed='true'] svg {
         color: var(--star);
-        font-size: 19px;
+        fill: currentColor;
       }
       @media (max-width: 680px) {
         #agentLabel {
@@ -290,15 +295,41 @@
         outline: 2px solid var(--accent);
         outline-offset: -2px;
       }
-      #tabs {
-        flex: 0 1 auto;
+      #switcher {
+        position: relative;
+        flex: none;
+        border-radius: 6px;
+        font-size: 12px;
+        padding: 5px 20px 5px 7px;
+        font-variant-numeric: tabular-nums;
+        color: var(--muted);
+        background: var(--button);
       }
-      .tab {
-        flex: 0 0 clamp(115px, 16vw, 205px);
-        transition: background 0.16s ease;
+      #switcher::after {
+        content: '';
+        position: absolute;
+        right: 8px;
+        top: 8px;
+        width: 5px;
+        height: 5px;
+        border-right: 1.5px solid;
+        border-bottom: 1.5px solid;
+        transform: rotate(45deg);
+        pointer-events: none;
       }
-      .tab[aria-current='true'] {
-        box-shadow: inset 0 2px var(--accent);
+      #switcher:hover {
+        background: var(--hover);
+      }
+      #switcher:focus-within {
+        outline: 2px solid var(--accent);
+      }
+      #tabList {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        cursor: pointer;
+        opacity: 0;
       }
       .tab[data-loading='true'] .tab-name::before {
         display: inline-block;
@@ -383,6 +414,26 @@
           max-width: 74px;
         }
       }
+      @media (max-width: 630px) {
+        #navigation,
+        #strip {
+          gap: 2px;
+          padding-inline: 5px;
+        }
+        #agentLabel {
+          max-width: 62px;
+        }
+        #agent {
+          gap: 2px;
+        }
+        #agent button {
+          padding-inline: 5px;
+        }
+        #retry {
+          max-width: 84px;
+          font-size: 11px;
+        }
+      }
       @media (prefers-reduced-motion: reduce) {
         *,
         *::before {
@@ -395,7 +446,13 @@
   <body>
     <div id="strip">
       <div id="tabs"></div>
-      <button id="new">+</button>
+      <button id="new">
+        <svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16" /></svg>
+      </button>
+      <div id="switcher" hidden>
+        <span id="tabCount" aria-hidden="true"></span
+        ><select id="tabList"></select>
+      </div>
       <button id="reopen" hidden>
         <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 3 8M3 5v6h6M12 7v5l4 2" /></svg>
       </button>
@@ -425,7 +482,11 @@
       </button>
       <button hidden id="retry" aria-live="polite"></button>
       <input id="url" spellcheck="false" />
-      <button id="favorite">☆</button>
+      <button id="favorite">
+        <svg viewBox="0 0 24 24">
+          <path d="m12 2 3.1 6.3 7 1-5.1 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5.1-5 7-1z" />
+        </svg>
+      </button>
       <select id="favorites" hidden></select>
       <span id="badge" class="hidden"><i id="dot"></i><span id="who"></span></span>
     </div>
@@ -440,6 +501,8 @@
       // 语言由主进程随 state 一起推来（顶栏读不到主界面的 localStorage）。
       const I18N = {
         en: {
+          tabs: 'Switch tabs',
+          asleep: 'Sleeping',
           add: 'New tab',
           reopen: 'Reopen closed tab',
           retry: 'Load failed · Retry',
@@ -462,6 +525,8 @@
           url: 'Enter a URL or search'
         },
         zh: {
+          tabs: '切换标签页',
+          asleep: '已休眠',
           add: '新建标签页',
           reopen: '重新打开已关闭的标签页',
           retry: '加载失败 · 重试',
@@ -498,6 +563,8 @@
         for (const id of ['back', 'fwd', 'home', 'reopen', 'new'])
           $(id).setAttribute('aria-label', id === 'new' ? T.add : T[id])
         $('favorites').title = T.favorites
+        $('tabList').title = T.tabs + ' (Ctrl+Tab)'
+        $('tabList').setAttribute('aria-label', T.tabs)
         for (const action of ['takeover', 'pause', 'resume']) $(action).textContent = T[action]
         $('back').title = T.back
         $('fwd').title = T.fwd
@@ -522,6 +589,7 @@
         },
         { passive: false }
       )
+      let currentUrl = ''
       let editing = false
       $('url').addEventListener('focus', () => {
         editing = true
@@ -529,6 +597,7 @@
       })
       $('url').addEventListener('blur', () => {
         editing = false
+        $('url').value = currentUrl
       })
 
       $('back').onclick = () => nav.back()
@@ -539,7 +608,8 @@
       $('url').addEventListener('keydown', (e) => {
         if (e.isComposing) return
         if (e.key === 'Enter') {
-          nav.navigate($('url').value.trim())
+          const value = $('url').value.trim()
+          if (value) nav.navigate(value)
           $('url').blur()
         } else if (e.key === 'Escape') {
           $('url').blur()
@@ -547,6 +617,7 @@
         }
       })
 
+      $('tabList').onchange = () => nav.tab('activate_tab', $('tabList').value)
       $('new').onclick = () => nav.tab('create_tab')
       $('favorite').onclick = () => nav.favorite()
       $('favorites').onchange = () => {
@@ -581,13 +652,21 @@
       }
 
       let previousTabs, previousFavorites
+      new ResizeObserver(() => {
+        $('tabs')
+          .querySelector('.tab[aria-current=true]')
+          ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }).observe($('tabs'))
       function showTabs(s) {
         const key = JSON.stringify([s.lang, s.tabs])
         if (previousTabs === key) return
         previousTabs = key
         const tabs = $('tabs')
-        const last = tabs.querySelector('[aria-current=true]')?.dataset.id
+        const last = tabs.querySelector('.tab[aria-current=true]')?.dataset.id
         const existing = new Map(Array.from(tabs.children, (item) => [item.dataset.id, item]))
+        const list = $('tabList')
+        $('switcher').hidden = s.tabs.length < 2
+        $('tabCount').textContent = s.tabs.length
         let position = 0
         for (const tab of s.tabs) {
           const item = existing.get(tab.tabId) || document.createElement('div')
@@ -601,8 +680,14 @@
           item.setAttribute('aria-current', String(tab.active))
           const btn = item.querySelector('.tab-name') || document.createElement('button')
           btn.className = 'tab-name'
-          btn.textContent = (tab.suspended ? 'zZ  ' : '') + (tab.title || tab.url || T.add)
-          btn.title = tab.url
+          const title = (tab.suspended ? T.asleep + ' · ' : '') + (tab.title || tab.url || T.add)
+          const option = list.options[position] || list.appendChild(new Option())
+          if (option.value !== tab.tabId) option.value = tab.tabId
+          if (option.text !== title) option.text = title
+          if (tab.active) list.selectedIndex = position
+          btn.textContent = title
+          btn.title = [tab.title, tab.url].filter(Boolean).join('\n')
+          btn.setAttribute('aria-current', String(tab.active))
           btn.onclick = () => nav.tab('activate_tab', tab.tabId)
           if (!btn.parentNode) item.append(btn)
           if (s.tabs.length > 1) {
@@ -610,7 +695,7 @@
             close.textContent = '×'
             close.className = 'close'
             close.title = T.close
-            close.setAttribute('aria-label', T.close)
+            close.setAttribute('aria-label', T.close + ' · ' + title)
             close.onclick = () => nav.tab('close_tab', tab.tabId)
             if (!close.parentNode) item.append(close)
           } else item.querySelector('.close')?.remove()
@@ -618,8 +703,9 @@
             tabs.insertBefore(item, tabs.children[position] ?? null)
           position++
         }
+        list.length = s.tabs.length
         existing.forEach((el) => el.remove())
-        const active = tabs.querySelector('[aria-current=true]')
+        const active = tabs.querySelector('.tab[aria-current=true]')
         if (last !== active?.dataset.id) {
           $('url').blur()
           $('url').value = s.url ?? ''
@@ -628,7 +714,8 @@
       }
       function showFavorites(s) {
         const saved = s.favorites.includes(s.url)
-        $('favorite').textContent = saved ? '★' : '☆'
+        $('favorite').setAttribute('aria-pressed', String(saved))
+        $('favorite').setAttribute('aria-label', saved ? T.remove : T.save)
         $('favorite').title = saved ? T.remove : T.save
         $('favorite').disabled = !/^https?:/i.test(s.url || '')
         const key = JSON.stringify([s.lang, s.favorites])
@@ -645,18 +732,19 @@
 
       // 主进程推送当前状态；地址栏正在编辑时不覆盖用户输入
       nav.onState((s) => {
-        if (!editing) $('url').value = s.url ?? ''
+        currentUrl = s.url ?? ''
+        if (!editing) $('url').value = currentUrl
         $('back').disabled = !s.canGoBack
         $('fwd').disabled = !s.canGoForward
         if (s.lang && I18N[s.lang] && I18N[s.lang] !== T) applyLang(s.lang)
 
-        showTabs(s)
         showFavorites(s)
         showAgent(s.agent)
+        $('reopen').hidden = !s.canReopen
+        showTabs(s)
         document.documentElement.dataset.theme = s.theme
         $('reload').dataset.loading = String(s.loading)
         $('reload').setAttribute('aria-label', s.loading ? T.stop : T.reload)
-        $('reopen').hidden = !s.canReopen
         $('retry').hidden = !s.failure
         $('retry').textContent = T.retry
         $('retry').title = s.failure?.code || ''
@@ -668,7 +756,7 @@
         if (s.identityName) {
           $('who').textContent = s.identityName
           $('badge').classList.remove('hidden')
-          $('badge').title = s.partition ?? ''
+          $('badge').title = [s.identityName, s.partition].filter(Boolean).join('\n')
           if (s.identityColor) $('dot').style.background = s.identityColor
         } else {
           $('badge').classList.add('hidden')

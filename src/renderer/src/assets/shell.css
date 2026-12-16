@@ -27,12 +27,12 @@
 }
 .wordmark {
   padding: 3px 9px 26px;
-  font-size: 21px;
+  font-size: 19px;
   line-height: 1;
   letter-spacing: -0.6px;
 }
 .wordmark svg {
-  width: 28px;
+  width: 24px;
 }
 .rail .launch {
   background: var(--panel);
@@ -55,14 +55,14 @@
   gap: 4px;
 }
 .rail nav button {
-  padding: 10px 11px;
+  padding: 8px 11px;
   font-size: 14px;
-  min-height: 42px;
+  min-height: 38px;
 }
 .rail nav button[aria-current='page'],
 .rail nav button[aria-current='page']:hover:enabled {
-  background-color: var(--tint);
-  color: var(--acc);
+  background-color: color-mix(in srgb, var(--fg) 7%, transparent);
+  color: var(--fg);
   font-weight: 650;
 }
 .attention {
@@ -119,13 +119,11 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 9%, transparent);
   margin: 0 4px;
 }
 .signal.paused,
 .signal.waiting_user {
   background: var(--warn);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 12%, transparent);
 }
 .signal.manual {
   background: var(--violet);
@@ -190,7 +188,7 @@
   margin-bottom: 26px;
 }
 .page-top h1 {
-  font-size: 27px;
+  font-size: 24px;
   line-height: 1.2;
   letter-spacing: -0.025em;
   outline: none;
@@ -502,4 +500,55 @@
 .setup .verification {
   align-items: flex-start;
   line-height: 1.65;
+}
+.appearance {
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-2);
+  margin-right: 8px;
+}
+.appearance label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  gap: 6px;
+  padding: 0 9px;
+  font-size: 12px;
+  color: var(--dim);
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.appearance input[type='radio'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.appearance label:hover {
+  color: var(--fg);
+}
+.appearance label:has(:checked) {
+  color: var(--fg);
+  background: var(--panel);
+  box-shadow:
+    0 1px 3px #0002,
+    0 0 0 1px var(--line);
+}
+.appearance label:has(:focus-visible) {
+  outline: 2px solid var(--acc);
+}
+@media (max-width: 1000px) {
+  .appearance label span {
+    display: none;
+  }
 }

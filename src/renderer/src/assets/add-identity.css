@@ -1,0 +1,47 @@
+dialog.identity-create {
+  width: min(424px, 94vw);
+  max-height: 94vh;
+  padding: 22px 24px;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: 0 12px 42px #0002;
+}
+.identity-create::backdrop {
+  background: rgb(12 14 17 / 35%);
+}
+.identity-create h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.identity-create p,
+.identity-start p {
+  font-size: 13px;
+  color: var(--dim);
+  margin: 6px 0 18px;
+  line-height: 1.55;
+}
+.identity-create label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--fg-2);
+  margin: 14px 0;
+}
+.identity-create label.open-after {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.identity-create footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 22px;
+}
+.identity-start {
+  padding: 0 0 18px;
+}

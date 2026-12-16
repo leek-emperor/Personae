@@ -135,7 +135,7 @@
 }
 .rec section.rec-tour {
   padding: 20px;
-  background: linear-gradient(115deg, var(--tint), var(--panel-2));
+  background: var(--bg-2);
   border: 1px solid var(--line);
 }
 .rec-tour ol,

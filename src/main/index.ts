@@ -2,7 +2,7 @@ import { bindUpdates, identityChanged } from './events'
 import { dispatch } from './runtime'
 import { setupSessions, forgetSession } from './sessions'
 import { setupRemote } from './remote'
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, nativeTheme } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -35,7 +35,7 @@ function createWindow(): void {
     width: 1220,
     minWidth: 780,
     minHeight: 540,
-    backgroundColor: '#10151d',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#191a1c' : '#ffffff',
     height: 860,
     show: false,
     autoHideMenuBar: true,
@@ -141,11 +141,19 @@ function registerIpc(): void {
   ipcMain.handle('mcp:installClaude', () => installClaudeConfig())
   ipcMain.handle('mcp:installCodex', () => installCodexConfig())
 
-  // 主界面切换语言 → 转发给所有已打开身份窗口的顶栏。
-  // 顶栏是独立文档，读不到主界面的 localStorage，只能靠主进程中转。
-  ipcMain.handle('app:setTheme', (_event, theme) =>
-    identityManager.setTheme(theme === 'light' ? 'light' : 'dark')
-  )
+  // Keep the browser chrome in sync even when the dashboard is closed on macOS.
+  let appearance: 'system' | 'dark' | 'light' = 'system'
+  const applyTheme = (): void => {
+    const theme =
+      appearance === 'system' ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : appearance
+    identityManager.setTheme(theme)
+    mainWindow?.setBackgroundColor(theme === 'dark' ? '#191a1c' : '#ffffff')
+  }
+  nativeTheme.on('updated', applyTheme)
+  ipcMain.handle('app:setTheme', (_event, mode) => {
+    appearance = mode === 'dark' || mode === 'light' ? mode : 'system'
+    applyTheme()
+  })
   ipcMain.handle('app:setLanguage', (_e, lang: string) => {
     identityManager.setLanguage(lang)
   })

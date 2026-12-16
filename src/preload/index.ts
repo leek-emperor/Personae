@@ -29,7 +29,7 @@ const api = {
     installCodex: () => ipcRenderer.invoke('mcp:installCodex')
   },
   app: {
-    setTheme: (theme: 'dark' | 'light') => ipcRenderer.invoke('app:setTheme', theme),
+    setTheme: (theme: 'system' | 'dark' | 'light') => ipcRenderer.invoke('app:setTheme', theme),
     onDashboardChanged: (handler: () => void) => {
       ipcRenderer.on('dashboard:changed', handler)
       return () => ipcRenderer.removeListener('dashboard:changed', handler)

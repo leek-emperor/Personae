@@ -1,13 +1,3 @@
-/* ============================================================
-   Personae · 渲染进程样式
-   ------------------------------------------------------------
-   美学方向：技术控制台 / 接线台，而不是通用 SaaS 卡片流。
-   视觉主张全部来自 logo 的三条约束：
-     1. 每个身份一个专属色 —— 全篇最强的识别线索
-     2. 间隙即隔离 —— 身份之间靠留白和色条分隔，绝不重叠
-     3. 深蓝黑底 + 单色强调 —— 避开「白底紫渐变」那套烂大街配色
-   ============================================================ */
-
 /* ── 字体 ────────────────────────────────────────────────────
    拉丁走自托管 woff2，中文交给系统 PingFang SC。
    为什么不下中文字体：一个中文字重动辄 3~8 MB，而拉丁子集只要 34 KB；
@@ -38,52 +28,52 @@
 }
 :root {
   color-scheme: dark;
-  --bg: #0e1117;
-  --bg-2: #11161e;
-  --panel: #161c25;
-  --panel-2: #1e2632;
-  --line: #28313f;
-  --line-strong: #3c4b5e;
-  --fg: #f1f5fa;
-  --fg-2: #bac5d4;
-  --dim: #909fb2;
-  --dim-2: #7e8ea4;
-  --acc: #52ddc5;
-  --acc-deep: #30bfaa;
-  --accent-fg: #082c28;
+  --bg: #191a1c;
+  --bg-2: #151618;
+  --panel: #222326;
+  --panel-2: #2b2c30;
+  --line: #35363a;
+  --line-strong: #494b50;
+  --fg: #efeff0;
+  --fg-2: #cccdd1;
+  --dim: #aaacb3;
+  --dim-2: #989ba4;
+  --acc: #96baff;
+  --acc-deep: #accaff;
+  --accent-fg: #102544;
   --tint: color-mix(in srgb, var(--acc) 11%, transparent);
-  --ok: #53dab1;
-  --warn: #f9bd66;
-  --bad: #ff8794;
-  --violet: #ab99fc;
+  --ok: #88c9a4;
+  --warn: #e6bc7d;
+  --bad: #f59b99;
+  --violet: #c1b3da;
   --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --sans:
-    'Archivo', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Archivo', 'PingFang SC', 'Hiragino Sans GB',
     'Microsoft YaHei', sans-serif;
-  --r: 10px;
-  --r-lg: 14px;
+  --r: 7px;
+  --r-lg: 10px;
   scrollbar-color: var(--line-strong) transparent;
   scrollbar-width: thin;
 }
 :root[data-theme='light'] {
   color-scheme: light;
-  --bg: #f6f8fa;
-  --bg-2: #edf1f5;
+  --bg: #ffffff;
+  --bg-2: #f6f6f7;
   --panel: #fff;
-  --panel-2: #f2f5f8;
-  --line: #dce2ea;
-  --line-strong: #b5c2d2;
-  --fg: #162233;
-  --fg-2: #43566d;
-  --dim: #596e85;
-  --dim-2: #6c7a89;
-  --acc: #007966;
-  --acc-deep: #006453;
+  --panel-2: #f3f4f5;
+  --line: #e3e4e7;
+  --line-strong: #cdd0d5;
+  --fg: #202124;
+  --fg-2: #414349;
+  --dim: #61646c;
+  --dim-2: #686d76;
+  --acc: #275dab;
+  --acc-deep: #204f91;
   --accent-fg: #fff;
-  --ok: #007a58;
-  --warn: #9f5302;
-  --bad: #bb3144;
-  --violet: #6b47d3;
+  --ok: #23724c;
+  --warn: #895308;
+  --bad: #ae3836;
+  --violet: #70518c;
 }
 body {
   margin: 0;
@@ -103,7 +93,7 @@ select {
   color: var(--fg);
   border: 1px solid var(--line);
   background: var(--panel);
-  border-radius: 8px;
+  border-radius: 6px;
   padding: 8px 11px;
   min-width: 0;
 }
@@ -257,7 +247,7 @@ h2 {
   font-size: 13px;
   overflow-wrap: anywhere;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 6px;
 }
 .empty {
   text-align: center;

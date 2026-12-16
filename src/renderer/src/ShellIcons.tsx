@@ -1,4 +1,5 @@
 const icons = {
+  monitor: 'M3 4h18v13H3z M12 17v4 M8 21h8',
   workspace: 'M3 4h7v7H3z M14 4h7v7h-7z M3 15h7v5H3z M14 15h7v5h-7z',
   activity: 'M2 12h4l3-8 5 16 3-8h5',
   connect: 'm8 12-2 2a3.5 3.5 0 1 0 5 5l3-3 M16 12l2-2a3.5 3.5 0 1 0-5-5l-3 3 M8.5 15.5l7-7',
@@ -43,9 +44,17 @@ export function Icon({
 export function Mark(): React.JSX.Element {
   return (
     <svg viewBox="0 0 38 38" width="34" height="34" fill="none" aria-hidden="true">
-      <path fill="#887eec" d="M2 5a3 3 0 0 1 3-3h21a3 3 0 0 1 3 3v5H5a3 3 0 0 1-3-3Z" />
-      <path fill="#36d6bc" d="M6 17a3 3 0 0 1 3-3h21a3 3 0 0 1 3 3v5H9a3 3 0 0 1-3-3Z" />
-      <path fill="#619dff" d="M10 29a3 3 0 0 1 3-3h21a3 3 0 0 1 3 3v5H13a3 3 0 0 1-3-3Z" />
+      <path fill="currentColor" d="M2 5a3 3 0 0 1 3-3h21a3 3 0 0 1 3 3v5H5a3 3 0 0 1-3-3Z" />
+      <path
+        fill="currentColor"
+        opacity=".72"
+        d="M6 17a3 3 0 0 1 3-3h21a3 3 0 0 1 3 3v5H9a3 3 0 0 1-3-3Z"
+      />
+      <path
+        fill="currentColor"
+        opacity=".48"
+        d="M10 29a3 3 0 0 1 3-3h21a3 3 0 0 1 3 3v5H13a3 3 0 0 1-3-3Z"
+      />
     </svg>
   )
 }

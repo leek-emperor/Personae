@@ -104,7 +104,7 @@ export type Api = {
     installCodex: () => Promise<InstallResult>
   }
   app: {
-    setTheme: (theme: 'dark' | 'light') => Promise<void>
+    setTheme: (theme: 'system' | 'dark' | 'light') => Promise<void>
     onDashboardChanged: (handler: () => void) => () => void
     setLanguage: (lang: string) => Promise<void>
     getPopupBlocker: () => Promise<boolean>

@@ -3,6 +3,7 @@ import type { IdentityState } from '../../preload/types'
 import type { Dashboard } from '../../shared/sessions'
 import { identityColor } from '../../shared/colors'
 import { DICTS, type Lang } from './i18n'
+import { AddIdentity } from './AddIdentity'
 import { IdentityRow } from './IdentityRow'
 
 interface WorkspaceProps {
@@ -43,9 +44,7 @@ export function Workspace({
   const [reveal, setReveal] = useState('')
   const root = useRef<HTMLElement>(null)
   const search = useRef<HTMLInputElement>(null)
-  const nameField = useRef<HTMLInputElement>(null)
   const selectAll = useRef<HTMLInputElement>(null)
-  const isAdding = adding || !identities.length
   function reset(): void {
     setQuery('')
     setGroup('')
@@ -55,7 +54,6 @@ export function Workspace({
   function start(): void {
     setAdding(true)
     setError('')
-    nameField.current?.focus()
   }
   useEffect(() => {
     function shortcut(e: KeyboardEvent): void {
@@ -74,7 +72,7 @@ export function Workspace({
         e.target.closest('input,textarea,select,[contenteditable]')
       if ((mod && key === 'f') || (!mod && !editable && key === '/')) {
         e.preventDefault()
-        ;(search.current || nameField.current)?.select()
+        search.current?.select()
       } else if (mod && key === 'n') {
         e.preventDefault()
         start()
@@ -92,25 +90,23 @@ export function Workspace({
     }
   }, [])
   useEffect(() => {
-    if (adding) nameField.current?.focus()
-  }, [adding])
-  useEffect(() => {
     if (!reveal) return
     const frame = requestAnimationFrame(() => {
       const row = document.getElementById('identity-' + reveal)
-      row?.focus({ preventScroll: true })
+      if (!row) return
+      row.focus({ preventScroll: true })
       row?.scrollIntoView({ block: 'nearest' })
       setReveal('')
     })
     return () => cancelAnimationFrame(frame)
-  }, [reveal])
+  }, [reveal, identities])
   useEffect(() => {
     if (!notice || busy) return
     const id = setTimeout(() => setNotice(''), 3500)
     return () => clearTimeout(id)
   }, [notice, busy])
   const sessions = new Map(dashboard?.sessions.map((s) => [s.identity, s]))
-  const groups = Array.from(new Set(identities.map((i) => i.group).filter(Boolean)))
+  const groups = Array.from(new Set(identities.map((i) => i.group).filter((g): g is string => !!g)))
   const activeGroup = groups.includes(group) ? group : ''
   const sorted = useMemo(() => {
     const favorites = new Set(pins)
@@ -182,20 +178,6 @@ export function Workspace({
       await refresh()
     }
   }
-  async function add(form: HTMLFormElement): Promise<void> {
-    const data = new FormData(form)
-    const name = String(data.get('name')).trim()
-    if (!name) throw Error(zh ? '请输入身份名称' : 'Enter a name')
-    const url = String(data.get('homeUrl')).trim()
-    if (url && /^[a-z]+:\/\//i.test(url) && !/^https?:\/\//i.test(url))
-      throw Error(zh ? '仅支持 HTTP 和 HTTPS' : 'Use HTTP or HTTPS')
-    const item = await window.api.identity.add(name, url || undefined)
-    form.reset()
-    setAdding(false)
-    reset()
-    setReveal(item.id)
-    setNotice(zh ? '已添加 ' + name : 'Added ' + name)
-  }
   async function bulk(mode: 'open' | 'close'): Promise<void> {
     const items = selected.filter(({ item }) => item.isOpen === (mode === 'close'))
     if (
@@ -260,44 +242,38 @@ export function Workspace({
         </h2>
         {!!identities.length && (
           <button
-            className={adding ? 'ghost' : 'primary'}
-            onClick={() => (adding ? setAdding(false) : start())}
+            className="primary"
+            disabled={busy}
+            onClick={start}
+            aria-keyshortcuts="Control+n Meta+n"
           >
-            {adding ? (zh ? '取消' : 'Cancel') : '+ ' + t.addIdentity}
+            {'+ ' + t.addIdentity}
           </button>
         )}
       </div>
-      {isAdding && (
-        <form
-          className="ws-create"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setAdding(false)
-          }}
-          onSubmit={(e) => {
-            e.preventDefault()
-            const form = e.currentTarget
-            void run(() => add(form))
-          }}
-        >
-          {!identities.length && <p>{t.emptyHint}</p>}
-          <label>
-            {zh ? '身份名称' : 'Identity name'}
-            <input
-              ref={nameField}
-              name="name"
-              required
-              maxLength={120}
-              placeholder={t.namePlaceholder}
-            />
-          </label>
-          <label>
-            {zh ? '主页（选填）' : 'Home URL (optional)'}
-            <input name="homeUrl" placeholder="https://example.com" />
-          </label>
-          <button className="primary" disabled={busy}>
-            {t.addIdentity}
+      {!identities.length && (
+        <div className="identity-start">
+          <p>{t.emptyHint}</p>
+          <button className="primary" onClick={start}>
+            {'+ ' + t.addIdentity}
           </button>
-        </form>
+        </div>
+      )}
+      {adding && (
+        <AddIdentity
+          lang={lang}
+          groups={groups}
+          group={activeGroup}
+          onCancel={() => setAdding(false)}
+          onCreated={(item, warning) => {
+            setAdding(false)
+            reset()
+            setError(warning)
+            setNotice((zh ? '已添加 ' : 'Added ') + item.name)
+            setReveal(item.id)
+            void refresh()
+          }}
+        />
       )}
       {!!identities.length && (
         <div className="ws-filter">

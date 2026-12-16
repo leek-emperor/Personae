@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Appearance } from './Appearance'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentInfo, IdentityState, McpSetupInfo } from '../../preload/types'
 import { DICTS, detectLang, saveLang, type Lang } from './i18n'
 import { Workspace } from './Workspace'
@@ -11,21 +12,12 @@ import { Connections } from './Connections'
 import './assets/workspace.css'
 import './assets/shell.css'
 
-type Theme = 'dark' | 'light'
-function initialTheme(): Theme {
-  try {
-    return localStorage.getItem('personae.theme') === 'light' ? 'light' : 'dark'
-  } catch {
-    return 'dark'
-  }
-}
 function App(): React.JSX.Element {
   const [identities, setIdentities] = useState<IdentityState[] | null>(null)
   const [info, setInfo] = useState<AgentInfo | null>(null)
   const [mcp, setMcp] = useState<McpSetupInfo | null>(null)
   const [view, setView] = useState<Pane>('workspace')
   const [quick, setQuick] = useState(false)
-  const [theme, setTheme] = useState<Theme>(initialTheme)
   const [lang, setLang] = useState<Lang>(detectLang)
   const [popup, setPopup] = useState<boolean | null>(null)
   const [blocked, setBlocked] = useState('')
@@ -47,15 +39,6 @@ function App(): React.JSX.Element {
     })
   }, [])
 
-  useLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme
-    try {
-      localStorage.setItem('personae.theme', theme)
-    } catch {
-      /* ephemeral preferences */
-    }
-    void window.api.app.setTheme(theme).catch((e) => setError(String(e)))
-  }, [theme])
   useEffect(() => {
     document.documentElement.lang = zh ? 'zh-CN' : 'en'
     void window.api.app.setLanguage(lang).catch((e) => setError(String(e)))
@@ -163,14 +146,6 @@ function App(): React.JSX.Element {
   const waiting = sessions.filter((s) => s.status === 'waiting_user').length
   const open = identities?.filter((i) => i.isOpen).length ?? 0
   const index = new Map(identities?.map((i) => [i.id, i.name]))
-  const themeLabel =
-    theme === 'dark'
-      ? zh
-        ? '切换浅色模式'
-        : 'Use light mode'
-      : zh
-        ? '切换深色模式'
-        : 'Use dark mode'
   const ready = !!info?.bridgePort
   return (
     <div className="shell">
@@ -295,14 +270,7 @@ function App(): React.JSX.Element {
             </p>
           </div>
           <div className="utilities">
-            <button
-              className="quiet"
-              aria-label={themeLabel}
-              title={themeLabel}
-              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            >
-              <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} />
-            </button>
+            <Appearance zh={zh} onError={setError} />
             <button
               className="quiet"
               title={zh ? 'Switch to English' : '切换到中文'}

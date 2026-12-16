@@ -4,7 +4,7 @@
 
 Run agents against persistent browser identities. Watch active sessions, take over sign-in and resume work. This demo uses sample identities and simulated client names.
 
-![Session dashboard](docs/workspace.webp)
+![Workspace and appearance](docs/workspace.webp)
 
 ## From source
 
