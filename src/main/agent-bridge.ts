@@ -2,9 +2,10 @@ import { app } from 'electron'
 import http from 'http'
 import { join } from 'path'
 import { existsSync } from 'fs'
-import { writeFile, mkdir } from 'fs/promises'
-import { identityManager } from './identity'
-import { discoverCdpPort, listTargets } from './cdp'
+import { writeFile, mkdir, rename } from 'fs/promises'
+import { dispatch } from './runtime'
+import { randomBytes } from 'node:crypto'
+const token = randomBytes(32).toString('hex')
 
 /**
  * Agent 接入层。
@@ -74,54 +75,6 @@ export function skillsDir(): string | null {
   return null
 }
 
-async function buildInfo(): Promise<Record<string, unknown>> {
-  let cdpPort: number | null = null
-  let cdpError: string | null = null
-  try {
-    cdpPort = await discoverCdpPort(3000)
-  } catch (err) {
-    cdpError = err instanceof Error ? err.message : String(err)
-  }
-
-  const bin = agentBrowserPath()
-  const identities = identityManager.mapping()
-  const skills = skillsDir()
-
-  return {
-    app: app.getName(),
-    cdpPort,
-    cdpError,
-    agentBrowserPath: bin,
-    // 判断是否用的是捆绑二进制而非 PATH 上的。
-    // 必须忽略大小写：开发期路径是 resources/bin/…，打包后是
-    // Contents/Resources/bin/…（大写 R），写死小写会在打包版误报 false。
-    // 只有回落到 PATH 时 bin 才是裸的 "agent-browser"（不含分隔符）。
-    agentBrowserBundled: /[/\\]/.test(bin),
-    skillsDir: skills,
-    identities,
-    // 明确告诉 agent 该怎么用，避免它按通用浏览器思路操作
-    usage: {
-      note: 'Each identity is an isolated partition backed by exactly one content view (CDP type=page). Several identities often have the same site open, so their title and url are identical — always locate a view by the targetId given below, never by title, url or index.',
-      steps: [
-        '1. GET /identities to list identities and their targetId',
-        '2. <bin> --session <sessionName> --cdp <cdpPort> --no-pin-tab batch "tab <targetId>" "snapshot -i"',
-        '3. click / fill etc. use the @eN refs returned above (a ref is only valid inside the same batch)'
-      ],
-      warning:
-        'Two things to watch: (1) --no-pin-tab is required — --pin-tab triggers Target.createTarget, which Electron does not support, and the state is sticky enough to poison the session permanently; (2) an @eN ref is only valid inside a single agent-browser process, so snapshot and the actions using it must go in the same batch. Prefer the bundled MCP server (scripts/mcp-server.mjs), which already handles all of this.',
-      examples: identities
-        .filter((i) => i.isOpen && i.targetId)
-        .map((i) => ({
-          identity: i.name,
-          partition: i.partition,
-          targetId: i.targetId,
-          snapshot: `"${bin}" --session ${i.sessionName} --cdp ${cdpPort ?? '<port>'} --no-pin-tab batch "tab ${i.targetId}" "snapshot -i"`,
-          getUrl: `"${bin}" --session ${i.sessionName} --cdp ${cdpPort ?? '<port>'} --no-pin-tab batch "tab ${i.targetId}" "get url"`
-        }))
-    }
-  }
-}
-
 function sendJson(res: http.ServerResponse, code: number, body: unknown): void {
   const payload = JSON.stringify(body, null, 2)
   res.writeHead(code, {
@@ -135,58 +88,37 @@ export async function startAgentBridge(): Promise<number> {
   if (server) return boundPort
 
   server = http.createServer((req, res) => {
-    // 仅回环访问；拒绝带 Host 头指向外部的请求
-    const url = new URL(req.url ?? '/', `http://${HOST}`)
-
     void (async () => {
+      if (
+        req.headers.host !== HOST + ':' + boundPort ||
+        req.headers.origin ||
+        req.headers.authorization !== 'Bearer ' + token
+      )
+        return sendJson(res, 403, { error: 'UNAUTHORIZED' })
+      if (req.url === '/info')
+        return sendJson(res, 200, { app: app.getName(), version: app.getVersion() })
+      if (req.url !== '/command' || req.method !== 'POST')
+        return sendJson(res, 404, { error: 'UNKNOWN_ROUTE' })
       try {
-        switch (url.pathname) {
-          case '/':
-          case '/info':
-            sendJson(res, 200, await buildInfo())
-            return
-
-          case '/identities':
-            sendJson(res, 200, { identities: identityManager.mapping() })
-            return
-
-          case '/targets': {
-            // 原始 CDP target 列表，用于核对映射是否正确
-            try {
-              sendJson(res, 200, { targets: await listTargets() })
-            } catch (err) {
-              sendJson(res, 503, {
-                error: err instanceof Error ? err.message : String(err)
-              })
-            }
-            return
-          }
-
-          case '/open': {
-            const id = url.searchParams.get('id')
-            if (!id) {
-              sendJson(res, 400, { error: 'missing id parameter' })
-              return
-            }
-            try {
-              const state = await identityManager.openWindow(id)
-              sendJson(res, 200, { ok: true, identity: state })
-            } catch (err) {
-              sendJson(res, 404, {
-                error: err instanceof Error ? err.message : String(err)
-              })
-            }
-            return
-          }
-
-          default:
-            sendJson(res, 404, {
-              error: 'not found',
-              routes: ['/info', '/identities', '/targets', '/open?id=<id>']
-            })
+        const chunks: Buffer[] = []
+        let size = 0
+        for await (const chunk of req) {
+          size += chunk.length
+          if (size > 1048576) return sendJson(res, 413, { error: 'REQUEST_TOO_LARGE' })
+          chunks.push(chunk)
         }
+        const { name, args, clientId, clientName } = JSON.parse(Buffer.concat(chunks).toString())
+        if (typeof clientId !== 'string' || !clientId || clientId.length > 160)
+          throw Error('INVALID_CLIENT')
+        const result = await dispatch(
+          name,
+          args ?? {},
+          'bridge:' + clientId,
+          String(clientName || 'MCP').slice(0, 64)
+        )
+        sendJson(res, 200, { result: result ?? null })
       } catch (err) {
-        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
       }
     })()
   })
@@ -216,35 +148,21 @@ async function writeBridgeFile(): Promise<void> {
   try {
     const file = bridgeFilePath()
     await mkdir(join(file, '..'), { recursive: true })
-    let cdpPort: number | null = null
-    try {
-      cdpPort = await discoverCdpPort(3000)
-    } catch {
-      /* 端口还没就绪，info 接口里会再报 */
-    }
+    const temp = file + '.' + randomBytes(8).toString('hex')
     await writeFile(
-      file,
-      JSON.stringify(
-        {
-          bridgeUrl: `http://${HOST}:${boundPort}`,
-          cdpPort,
-          agentBrowserPath: agentBrowserPath(),
-          skillsDir: skillsDir(),
-          pid: process.pid,
-          updatedAt: new Date().toISOString()
-        },
-        null,
-        2
-      )
+      temp,
+      JSON.stringify({
+        bridgeUrl: 'http://' + HOST + ':' + boundPort,
+        token,
+        pid: process.pid,
+        updatedAt: new Date().toISOString()
+      }),
+      { mode: 0o600, flag: 'wx' }
     )
+    await rename(temp, file)
   } catch (err) {
     console.error('[agent-bridge] 写发现文件失败:', err)
   }
-}
-
-/** 身份状态变化时刷新发现文件里的 cdpPort（首次可能尚未就绪） */
-export function refreshBridgeFile(): void {
-  void writeBridgeFile()
 }
 
 export function bridgePort(): number {

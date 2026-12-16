@@ -1,6 +1,6 @@
 {
   "name": "Personae",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A desktop browser where every identity is an isolated Chromium partition, and every window can be driven by AI agents (Codex / Claude Code) through MCP — no Node or CLI install required.",
   "main": "./out/main/index.js",
   "author": "fengli",
@@ -31,7 +31,8 @@
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "npm run build && electron-builder --win",
     "build:mac": "npm run build && electron-builder --mac",
-    "prepare:resources": "node scripts/bundle-agent-browser.mjs"
+    "prepare:resources": "node scripts/bundle-agent-browser.mjs",
+    "personae": "node packages/personae-mcp/cli.mjs"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",

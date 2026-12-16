@@ -11,6 +11,7 @@ files:
   - '!design'
   # README 用的演示 GIF/截图，只服务于仓库页面，进包纯属浪费体积
   - '!docs'
+  - '!packages/personae-mcp'
   # 本地 agent / 编辑器工具配置。
   # electron-builder 不读 .gitignore，所以即使这些目录没入库，
   # 仍然会被打进 asar（实测 .agents/skills 下的 5 个文件都进了包）。
@@ -26,8 +27,9 @@ asarUnpack:
 extraResources:
   # MCP 脚本随包分发。用户机器无需装 Node —— codex 会用 app 自身的二进制
   # 配合 ELECTRON_RUN_AS_NODE=1 来执行它（见 src/main/mcp-setup.ts）
-  - from: scripts/mcp-server.mjs
-    to: mcp-server.mjs
+  - from: packages/personae-mcp
+    to: .
+    filter: ['*.mjs']
   # 版本 sidecar，必须和 mcp-server.mjs 同级（它按自身位置查找）。
   # package.json 在 asar 内、脚本在 asar 外，脚本读不到它，故单独生成。
   - from: resources/mcp-version.json

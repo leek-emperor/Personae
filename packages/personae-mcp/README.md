@@ -1,13 +1,65 @@
-# Personae MCP launcher
+# Personae · MCP, CLI and SDK
 
-This package exposes the Personae MCP server to MCP clients through standard
-input/output. It is a launcher, not a browser: install and start the
-[Personae desktop application](https://github.com/leek-emperor/Personae) first,
-then open the browser identity you want an agent to control.
+All three clients use one command catalog and one local desktop connection. Install and start [Personae](https://github.com/leek-emperor/Personae) v0.3 or newer, then create a browser identity. The npm client needs Node 20+. The app also bundles its own MCP runtime.
 
-The server discovers the running app through its local bridge and routes each
-tool call to the requested account-isolated identity. It never opens a remote
-network listener and does not require an API key.
+## MCP
 
-For an installation command and client configuration, use the desktop app's
-**Configure Codex** control or follow the repository README.
+Use **Configure Codex** in the app, or configure a stdio client with command `npx` and arguments `["-y", "@leek-emperor/personae-mcp"]`. Each process gets its own session. Start with `list_identities`. Call `load_skill` for usage hints. The desktop mediates agent actions and human approvals.
+
+## CLI
+
+Install with `npm install -g @leek-emperor/personae-mcp`. For a local checkout, substitute `node packages/personae-mcp/cli.mjs` for `personae` from the repository root.
+
+```sh
+personae --help
+personae schema click
+personae identity list
+# Replace "work" with the ID you chose. Give each parallel task a unique session.
+export PERSONAE_SESSION=report-1
+personae open --identity work
+personae tab list --identity work
+personae snapshot --identity work --json
+personae get_text --identity work --ref main
+personae session release --identity work
+```
+
+Every MCP name is a CLI command. `personae <tool> --help` prints its flags. Hyphenated flags such as `--snapshot-id` correspond to JSON keys like `snapshotId`. Use `--args` for JSON or `--stdin` to keep text out of shell history. Success prints JSON to stdout. Errors print JSON to stderr and exit nonzero. The CLI defaults to its parent process for session continuity. Pass `--session ID` across shells or use the environment variable above.
+
+```sh
+personae act --identity work --stdin <<'JSON'
+{"commands":[{"name":"wait_for","args":{"selector":"main"}},{"name":"get_text","args":{"ref":"main"}}]}
+JSON
+personae skill list --identity work
+personae session release --identity work
+```
+
+## SDK
+
+```js
+import { createClient } from '@leek-emperor/personae-mcp'
+
+const client = createClient({ clientName: 'Report reader' })
+const identity = 'work'
+await client.call('acquire_session', { identity, waitMs: 5000 })
+try {
+  await client.call('open_identity', { identity })
+  console.log(await client.call('snapshot', { identity }))
+} finally {
+  await client.call('release_session', { identity })
+}
+```
+
+Use one client per independent task. Calls return the desktop's JSON result. The optional third argument accepts `{ signal }`. Cancelling a request stops waiting for its response. Check page state before retrying a mutation.
+
+## Workflow guide
+
+| Goal | Commands |
+| --- | --- |
+| Pick an account | `list_identities` → `open_identity` → `check_account` |
+| Read another tab | `list_tabs` → `snapshot` with `target` |
+| Avoid stale actions | Supply `snapshotId` with an `@eN` ref. Request a diff with `since`. |
+| Hand off sign-in | `request_takeover` → wait for the person → `get_session_status` |
+| Replay a recording | `list_skills` → `get_skill` → `run_skill` with local confirmation |
+| Finish | `release_session` |
+
+A discovery file provides the local loopback URL and authorization token. Keep that file private. Set `PERSONAE_BRIDGE_FILE` only for a custom local profile. If the desktop restarts, refresh your list of identities and tabs before continuing.

@@ -13,7 +13,7 @@
          再各自加载一份字体不划算，而且导航栏内容以中文和符号为主，
          系统字体已经够好。 */
       :root {
-        --h: 44px;
+        --h: 80px;
         --bg: #141926;
         --bg2: #0b0e17;
         --fg: #e8ecf4;
@@ -29,6 +29,13 @@
       }
       body {
         height: var(--h);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      #navigation,
+      #strip {
+        height: 44px;
         display: flex;
         align-items: center;
         gap: 5px;
@@ -157,15 +164,127 @@
           width 0.18s,
           opacity 0.35s 0.12s;
       }
+      #strip {
+        height: 36px;
+        background: #0b101d;
+        border: 0;
+        padding: 4px 9px 0;
+      }
+      #tabs {
+        display: flex;
+        gap: 3px;
+        min-width: 0;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .tab {
+        display: flex;
+        align-items: center;
+        flex: 0 1 205px;
+        min-width: 94px;
+        max-width: 205px;
+        border-radius: 8px 8px 0 0;
+        color: #aab5ce;
+      }
+      .tab[aria-current='true'] {
+        color: #eff5ff;
+        background: #182032;
+      }
+      .tab[aria-current='true'] .tab-name {
+        font-weight: 600;
+      }
+      .tab-name {
+        display: block;
+        text-align: left;
+        text-overflow: ellipsis;
+        overflow: hidden;
+        white-space: nowrap;
+        font-size: 12px;
+        padding: 0 9px;
+        height: 32px;
+        flex: 1;
+        min-width: 0;
+        color: inherit;
+      }
+      .close {
+        width: 20px;
+        height: 20px;
+        margin-right: 4px;
+        color: #aab5ce;
+      }
+      #agent {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: #9adfcc;
+      }
+      #agent[hidden],
+      #agent button[hidden],
+      #favorites[hidden] {
+        display: none;
+      }
+      #agentLabel {
+        max-width: 22vw;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #agent button,
+      #favorites {
+        width: auto;
+        font-size: 12px;
+        padding: 0 8px;
+        background: #202b42;
+        height: 24px;
+        border-radius: 6px;
+      }
+      #agent button:hover {
+        background: #324362;
+      }
+      #favorites {
+        max-width: 90px;
+        border: none;
+        color: #d0daef;
+        cursor: pointer;
+      }
+      #favorite {
+        color: #f1d18f;
+        font-size: 19px;
+      }
+      @media (max-width: 680px) {
+        #agentLabel {
+          max-width: 85px;
+        }
+        #badge {
+          max-width: 98px;
+        }
+      }
     </style>
   </head>
   <body>
-    <button id="back">‹</button>
-    <button id="fwd">›</button>
-    <button id="reload">⟳</button>
-    <button id="home">⌂</button>
-    <input id="url" spellcheck="false" />
-    <span id="badge" class="hidden"><i id="dot"></i><span id="who"></span></span>
+    <div id="strip">
+      <div id="tabs"></div>
+      <button id="new">+</button>
+      <div id="agent" hidden>
+        <span id="agentLabel"></span>
+        <span id="clock"></span>
+        <button id="pause"></button>
+        <button id="takeover"></button>
+        <button id="resume"></button>
+      </div>
+    </div>
+    <div id="navigation">
+      <button id="back">‹</button>
+      <button id="fwd">›</button>
+      <button id="reload">⟳</button>
+      <button id="home">⌂</button>
+      <input id="url" spellcheck="false" />
+      <button id="favorite">☆</button>
+      <select id="favorites" hidden></select>
+      <span id="badge" class="hidden"><i id="dot"></i><span id="who"></span></span>
+    </div>
     <div id="bar"></div>
 
     <script>
@@ -177,6 +296,18 @@
       // 语言由主进程随 state 一起推来（顶栏读不到主界面的 localStorage）。
       const I18N = {
         en: {
+          add: 'New tab',
+          close: 'Close tab',
+          save: 'Add favorite',
+          remove: 'Remove favorite',
+          favorites: 'Favorites',
+          takeover: 'Take over',
+          pause: 'Pause',
+          resume: 'Resume',
+          running: 'Running',
+          waiting_user: 'Waiting for you',
+          paused: 'Paused',
+          manual: 'Manual',
           back: 'Back',
           fwd: 'Forward',
           reload: 'Reload',
@@ -185,6 +316,18 @@
           url: 'Enter a URL or search'
         },
         zh: {
+          add: '新建标签页',
+          close: '关闭标签页',
+          save: '收藏此页',
+          remove: '取消收藏',
+          favorites: '收藏夹',
+          takeover: '接管',
+          pause: '暂停',
+          resume: '归还控制',
+          running: '执行中',
+          waiting_user: '等待人工操作',
+          paused: '已暂停',
+          manual: '手动控制',
           back: '后退',
           fwd: '前进',
           reload: '刷新',
@@ -199,6 +342,9 @@
       function applyLang(lang) {
         T = I18N[lang] || I18N.en
         document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'
+        $('new').title = T.add
+        $('favorites').title = T.favorites
+        for (const action of ['takeover', 'pause', 'resume']) $(action).textContent = T[action]
         $('back').title = T.back
         $('fwd').title = T.fwd
         $('home').title = T.home
@@ -230,6 +376,91 @@
         }
       })
 
+      $('new').onclick = () => nav.tab('create_tab')
+      $('favorite').onclick = () => nav.favorite()
+      $('favorites').onchange = () => {
+        if ($('favorites').value) nav.navigate($('favorites').value)
+        $('favorites').selectedIndex = 0
+      }
+      for (const action of ['takeover', 'pause', 'resume'])
+        $(action).onclick = () => nav.control(action)
+
+      let startedAt
+      function clock() {
+        const elapsed = Math.max(0, Math.floor((Date.now() - startedAt) / 1000))
+        $('clock').textContent = startedAt
+          ? Math.floor(elapsed / 60) + ':' + String(elapsed % 60).padStart(2, '0')
+          : ''
+      }
+      setInterval(clock, 1000)
+      function showAgent(agent) {
+        $('agent').hidden = !agent
+        startedAt = agent?.startedAt
+        if (!agent) return
+        clock()
+        const label = [agent.clientName, T[agent.status] || agent.status, agent.action]
+          .filter(Boolean)
+          .join(' · ')
+        $('agentLabel').textContent = label
+        $('agentLabel').title = label
+        $('pause').hidden = agent.status !== 'running'
+        $('takeover').hidden = agent.status === 'manual'
+        $('resume').hidden = agent.status === 'running'
+      }
+
+      let previousTabs, previousFavorites
+      function showTabs(s) {
+        const key = JSON.stringify([s.lang, s.tabs])
+        if (previousTabs === key) return
+        previousTabs = key
+        const tabs = $('tabs')
+        const last = tabs.querySelector('[aria-current=true]')?.dataset.id
+        const fragment = document.createDocumentFragment()
+        for (const tab of s.tabs) {
+          const item = document.createElement('div')
+          item.className = 'tab'
+          item.dataset.id = tab.tabId
+          item.setAttribute('aria-current', String(tab.active))
+          const btn = document.createElement('button')
+          btn.className = 'tab-name'
+          btn.textContent = (tab.suspended ? 'zZ  ' : '') + (tab.title || tab.url || T.add)
+          btn.title = tab.url
+          btn.onclick = () => nav.tab('activate_tab', tab.tabId)
+          item.append(btn)
+          if (s.tabs.length > 1) {
+            const close = document.createElement('button')
+            close.textContent = '×'
+            close.className = 'close'
+            close.title = T.close
+            close.setAttribute('aria-label', T.close)
+            close.onclick = () => nav.tab('close_tab', tab.tabId)
+            item.append(close)
+          }
+          fragment.append(item)
+        }
+        tabs.replaceChildren(fragment)
+        const active = tabs.querySelector('[aria-current=true]')
+        if (last !== active?.dataset.id) {
+          $('url').blur()
+          $('url').value = s.url ?? ''
+          active?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }
+      }
+      function showFavorites(s) {
+        const saved = s.favorites.includes(s.url)
+        $('favorite').textContent = saved ? '★' : '☆'
+        $('favorite').title = saved ? T.remove : T.save
+        $('favorite').disabled = !/^https?:/i.test(s.url || '')
+        const key = JSON.stringify([s.lang, s.favorites])
+        if (previousFavorites === key) return
+        previousFavorites = key
+        const favorites = $('favorites')
+        favorites.hidden = !s.favorites.length
+        favorites.replaceChildren(
+          new Option(T.favorites, ''),
+          ...s.favorites.map((url) => new Option(url, url))
+        )
+      }
       let wasLoading = false
 
       // 主进程推送当前状态；地址栏正在编辑时不覆盖用户输入
@@ -239,6 +470,9 @@
         $('fwd').disabled = !s.canGoForward
         if (s.lang && I18N[s.lang] && I18N[s.lang] !== T) applyLang(s.lang)
 
+        showTabs(s)
+        showFavorites(s)
+        showAgent(s.agent)
         $('reload').textContent = s.loading ? '✕' : '⟳'
         $('reload').title = s.loading ? T.stop : T.reload
 

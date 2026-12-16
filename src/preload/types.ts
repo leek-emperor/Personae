@@ -1,4 +1,6 @@
+import type { IdentityPreferences, TabState } from '../shared/tabs'
 export type ChildWindowState = {
+  openerTabId?: string
   targetId: string | null
   url: string | null
   title: string | null
@@ -27,7 +29,8 @@ export type ProxyInput = {
 
 export type ProxyTestResult = { ok: boolean; ip?: string; error?: string }
 
-export type IdentityState = {
+export type IdentityState = IdentityPreferences & {
+  tabs: TabState[]
   id: string
   name: string
   homeUrl: string
