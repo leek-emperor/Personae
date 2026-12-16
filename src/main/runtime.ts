@@ -3,7 +3,6 @@ import { withSession, isAgentEnabled } from './sessions'
 import { recorderCommand, isRecording } from './recorder'
 import { remoteCommand } from './remote'
 import { pageCommand } from './page-actions'
-import { chatCommand } from './chat'
 
 type Args = Record<string, unknown>
 const localControls = new Set([
@@ -35,7 +34,7 @@ export async function dispatch(
   if (typeof name !== 'string' || !args || Array.isArray(args) || typeof args !== 'object')
     throw Error('INVALID_REQUEST')
   const local = clientId === 'local'
-  if (!local && (localControls.has(name) || /^(record|remote|chat)_/.test(name)))
+  if (!local && (localControls.has(name) || /^(record|remote)_/.test(name)))
     throw Error('LOCAL_ONLY')
   if (name.startsWith('remote_')) return remoteCommand(name, args)
   const identities = identityManager.mapping().filter((i) => local || isAgentEnabled(i.id))
@@ -59,7 +58,6 @@ export async function dispatch(
     matches.find((i) => i.id === args.identity) ?? (matches.length === 1 ? matches[0] : null)
   if (!hit) throw Error(matches.length ? 'AMBIGUOUS_IDENTITY: use id' : 'UNKNOWN_IDENTITY')
   args = { ...args, identity: hit.id }
-  if (name.startsWith('chat_')) return chatCommand(name, args, dispatch)
   return withSession(name, args, clientId, clientName, async (guard) => {
     guard()
     if (

@@ -1,4 +1,4 @@
-// MCP schemas, CLI flags, SDK validation and app chat all originate here.
+// MCP schemas, CLI flags and SDK validation all originate here.
 const str = { type: 'string' }
 const bool = { type: 'boolean' }
 const num = { type: 'number' }

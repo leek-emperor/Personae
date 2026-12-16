@@ -1,4 +1,3 @@
-import type { ChatStatus } from '../shared/chat'
 import type { IdentityPreferences, TabState } from '../shared/tabs'
 export type ChildWindowState = {
   openerTabId?: string
@@ -67,6 +66,8 @@ export type McpSetupInfo = {
   agentBrowser: string
   codexConfigPath: string
   codexToml: string
+  claudeInstalled: boolean
+  claudeConfigPath: string
   claudeCommand: string
   scriptExists: boolean
   codexInstalled: boolean
@@ -99,10 +100,10 @@ export type Api = {
   }
   mcp: {
     info: () => Promise<McpSetupInfo>
+    installClaude: () => Promise<InstallResult>
     installCodex: () => Promise<InstallResult>
   }
   app: {
-    onChat: (callback: (event: ChatStatus) => void) => () => void
     setTheme: (theme: 'dark' | 'light') => Promise<void>
     onDashboardChanged: (handler: () => void) => () => void
     setLanguage: (lang: string) => Promise<void>

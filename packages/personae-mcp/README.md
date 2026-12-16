@@ -4,7 +4,7 @@ All three clients use one command catalog and one local desktop connection. Inst
 
 ## MCP
 
-Use **Configure Codex** in the app, or configure a stdio client with command `npx` and arguments `["-y", "@leek-emperor/personae-mcp"]`. Each process gets its own session. Start with `list_identities`. Call `load_skill` for usage hints. The desktop mediates agent actions and human approvals.
+Select **Codex** or **Claude Code** in Connections and click Configure, or configure a stdio client with command `npx` and arguments `["-y", "@leek-emperor/personae-mcp"]`. Each process gets its own session. Start with `list_identities`. Call `load_skill` for usage hints. The desktop mediates agent actions and human approvals.
 
 ## CLI
 
@@ -85,3 +85,9 @@ const result = await client.withSession('work', async ({ call, batch }) => {
 ```
 
 Await all calls inside the callback. The client attempts release even on failure. A failed batch can leave earlier page changes in place. Inspect the page before retrying.
+
+### Desktop setup
+
+The app registers a user-scoped stdio server named `personae`. It uses the bundled runtime and backs up existing files before updating them. Codex uses `~/.codex/config.toml` or `$CODEX_HOME/config.toml`. Claude Code uses `~/.claude.json` or `$CLAUDE_CONFIG_DIR/.claude.json`. Keep backups private. Reconfigure after moving the app.
+
+Restart the client. Inspect registration with `codex mcp get personae` or `claude mcp list` in a trusted project. To verify the live connection, ask the client to run `doctor` and `list_identities`. An empty list is valid. Model credentials stay with the external client.

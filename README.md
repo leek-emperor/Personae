@@ -8,7 +8,7 @@ Run agents against persistent browser identities. Watch active sessions, take ov
 
 ## From source
 
-Use Node 22+, pnpm and a graphical desktop. Run pnpm install and pnpm dev. Add an identity, sign in and use Connections to configure Codex or copy the agent setup prompt. Use this checkout's client until a matching npm version ships.
+Use Node 22+, pnpm and a graphical desktop. Run pnpm install and pnpm dev. Add an identity, sign in and choose Codex or Claude Code in Connections. Click Configure, leave Personae running, restart the selected client and paste the verification prompt in a new session. Use this checkout's client until a matching npm version ships.
 
 
 ```sh
@@ -23,7 +23,7 @@ node scripts/mcp-server.mjs
 
 - Each identity owns a persistent partition, tabs and popups. Use target for background work. Agents on separate identities can run in parallel. One client controls an identity until release or idle expiry (60 seconds by default). Pausing cannot undo dispatched actions.
 - Choose Skills → Start recording. Demonstrate clicks and form entry in one tab, stop, name the parameters and save. Review each replay before confirming. Use Markdown export to share. Recordings exclude popups, iframe content and drag gestures. Review selectors and URL paths before sharing.
-- Chat uses a user-selected Chat Completions endpoint and confirms tool calls locally. The remote controller needs a private WSS relay.
+- The remote controller needs a private WSS relay.
 - Pair ref with snapshotId. Re-observe on stale references. Prefer structured steps for act. The desktop dispatches actions directly to an identity-owned WebContents.
 - The local bridge checks a per-launch token. File and script permissions default off. Protect the discovery file. Processes running as your OS user are not isolated. PERSONAE_DEBUG_CDP=1 exposes all identities and should only be used on isolated test profiles.
 

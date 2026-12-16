@@ -1,4 +1,3 @@
-import type { ChatStatus } from '../shared/chat'
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
@@ -26,14 +25,10 @@ const api = {
   },
   mcp: {
     info: () => ipcRenderer.invoke('mcp:info'),
+    installClaude: () => ipcRenderer.invoke('mcp:installClaude'),
     installCodex: () => ipcRenderer.invoke('mcp:installCodex')
   },
   app: {
-    onChat: (callback: (event: ChatStatus) => void) => {
-      const listener = (_event: unknown, progress: ChatStatus): void => callback(progress)
-      ipcRenderer.on('chat:progress', listener)
-      return () => ipcRenderer.off('chat:progress', listener)
-    },
     setTheme: (theme: 'dark' | 'light') => ipcRenderer.invoke('app:setTheme', theme),
     onDashboardChanged: (handler: () => void) => {
       ipcRenderer.on('dashboard:changed', handler)

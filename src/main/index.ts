@@ -1,4 +1,3 @@
-import { onChatStatus, cancelChat } from './chat'
 import { bindUpdates, identityChanged } from './events'
 import { dispatch } from './runtime'
 import { setupSessions, forgetSession } from './sessions'
@@ -17,7 +16,13 @@ import {
   bridgeFilePath,
   agentBrowserPath
 } from './agent-bridge'
-import { getMcpSetupInfo, installCodexConfig, isCodexConfigured } from './mcp-setup'
+import {
+  getMcpSetupInfo,
+  installCodexConfig,
+  isCodexConfigured,
+  installClaudeConfig,
+  isClaudeConfigured
+} from './mcp-setup'
 
 // 必须在 app ready 之前开启 CDP —— 命令行 switch 只在启动时生效
 const debugPort = process.env.PERSONAE_DEBUG_CDP === '1'
@@ -46,7 +51,6 @@ function createWindow(): void {
   win.once('closed', () => {
     if (mainWindow === win) {
       mainWindow = null
-      cancelChat()
     }
   })
 
@@ -88,7 +92,6 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('identity:remove', async (_e, id: string) => {
-    cancelChat(id)
     await identityManager.remove(id)
     forgetSession(id)
     return true
@@ -131,9 +134,11 @@ function registerIpc(): void {
   // ── MCP 一键配置：用户无需装 Node / agent-browser ──────────────
   ipcMain.handle('mcp:info', async () => ({
     ...getMcpSetupInfo(),
+    claudeInstalled: await isClaudeConfigured(),
     codexInstalled: await isCodexConfigured()
   }))
 
+  ipcMain.handle('mcp:installClaude', () => installClaudeConfig())
   ipcMain.handle('mcp:installCodex', () => installCodexConfig())
 
   // 主界面切换语言 → 转发给所有已打开身份窗口的顶栏。
@@ -178,9 +183,6 @@ app.whenReady().then(async () => {
     })
   })
 
-  onChatStatus((event) => {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('chat:progress', event)
-  })
   bindUpdates((topic) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(topic + ':changed')
   })

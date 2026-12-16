@@ -18,7 +18,7 @@ interface Props {
   refresh: () => Promise<void>
 }
 
-const clients = ['codex', 'claude', 'prompt', 'cli'] as const
+const clients = ['codex', 'claude'] as const
 type Client = (typeof clients)[number]
 export function Connections({ identities, info, mcp, lang, refresh }: Props): React.JSX.Element {
   const [client, setClient] = useState<Client>('codex')
@@ -43,7 +43,9 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
     }
   }
   async function install(): Promise<void> {
-    const result = await window.api.mcp.installCodex()
+    const result = await (client === 'codex'
+      ? window.api.mcp.installCodex()
+      : window.api.mcp.installClaude())
     setInstalled(result)
     if (!result.ok) throw Error(result.error || t.writeFailed)
     await refresh()
@@ -53,42 +55,39 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
     if (result.error) throw Error(result.error)
     setTargets(result.targets ?? [])
   }
-  async function copy(kind: Client, value: string): Promise<void> {
+  async function copy(kind: string, value: string): Promise<void> {
     await navigator.clipboard.writeText(value)
     clearTimeout(timer.current)
     setCopied(kind)
     timer.current = setTimeout(() => setCopied(''), 2000)
   }
   if (!mcp || !info) return <p>{t.loading}</p>
-  const titles = {
-    codex: 'Codex',
-    claude: 'Claude Code',
-    prompt: zh ? '交给 Agent 配置' : 'Agent setup',
-    cli: 'CLI'
-  }
-  const snippets = {
-    codex: mcp.codexToml,
-    claude: mcp.claudeCommand,
-    prompt: buildAgentPrompt(mcp, identities, lang),
-    cli: 'personae identity list\npersonae schema click\npersonae --help'
-  }
-  const descriptions = {
-    codex: zh
-      ? '一键更新下方文件中的 Personae 配置。若已有配置，改写前会备份。也可以复制 TOML 手动添加。'
-      : 'Update the Personae section in the file below. Existing settings are backed up before changes. For manual setup, copy the TOML.',
-    claude: zh
-      ? '在本机终端执行命令，添加 Personae MCP 服务。'
-      : 'Run this command in a local terminal to add Personae to Claude Code.',
-    prompt: t.selfServeHint,
-    cli: zh
-      ? '下面的命令适用于已安装同版本 personae CLI 的终端。源码开发时，在仓库根目录用 node packages/personae-mcp/cli.mjs 替换 personae。'
-      : 'Use the matching Personae CLI. In a source checkout, replace personae with node packages/personae-mcp/cli.mjs from the repository root.'
-  }
-  const labels = {
-    codex: t.copyToml,
-    claude: t.copyClaude,
-    prompt: zh ? '复制接入提示' : 'Copy setup prompt',
-    cli: zh ? '复制命令' : 'Copy commands'
+  const titles = { codex: 'Codex', claude: 'Claude Code' }
+  const codex = client === 'codex'
+  const title = titles[client]
+  const configured = codex ? mcp.codexInstalled : mcp.claudeInstalled
+  const path = codex ? mcp.codexConfigPath : mcp.claudeConfigPath
+  const snippet = codex ? mcp.codexToml : mcp.claudeCommand
+  const verify = zh
+    ? '请调用 Personae 的 doctor 检查连接，再用 list_identities 告诉我有多少个浏览器身份。不要打开网页或修改设置。'
+    : 'Run Personae’s doctor, then list_identities and tell me how many browser identities are available. Do not open pages or change settings.'
+  function copyButton(
+    kind: string,
+    value: string,
+    label: string,
+    primary = false
+  ): React.JSX.Element {
+    return (
+      <button
+        className={primary ? 'primary' : ''}
+        disabled={busy}
+        onClick={() => void run(() => copy(kind, value))}
+        aria-live="polite"
+      >
+        <Icon name={copied === kind ? 'check' : 'copy'} size={15} />
+        {copied === kind ? t.copied : label}
+      </button>
+    )
   }
   const runtime = [
     [t.runtime, mcp.nodeRuntime],
@@ -111,23 +110,34 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
               key={key}
               className="quiet"
               aria-pressed={client === key}
-              onClick={() => setClient(key)}
+              disabled={busy}
+              onClick={() => {
+                if (client === key) return
+                setClient(key)
+                setError('')
+                setInstalled(null)
+                setCopied('')
+              }}
             >
               {titles[key]}
             </button>
           ))}
         </div>
         <h2>
-          {titles[client]}
-          {client === 'codex' && mcp.codexInstalled && (
+          {zh ? `1 · 配置 ${title}` : `1 · Set up ${title}`}
+          {configured && (
             <small className="ok-txt">
               <Icon name="check" />
               {t.configured}
             </small>
           )}
         </h2>
-        <p>{descriptions[client]}</p>
-        {client === 'codex' && <code className="path">{mcp.codexConfigPath}</code>}
+        <p>
+          {zh
+            ? '将 Personae 添加到当前用户的 MCP 配置。更改前会备份原文件，无需填写 API Key。'
+            : 'Add Personae to your user MCP configuration. Existing files are backed up before changes. No API key required.'}
+        </p>
+        <code className="path">{path}</code>
         {!mcp.scriptExists && (
           <div role="alert" className="err">
             {t.missing}
@@ -135,26 +145,26 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
           </div>
         )}
         <div className="row">
-          {client === 'codex' && (
-            <button
-              className="primary"
-              disabled={busy || !mcp.scriptExists}
-              onClick={() => void run(install)}
-            >
-              {mcp.codexInstalled ? t.rewriteCodex : t.installCodex}
-            </button>
-          )}
           <button
-            className={client === 'codex' ? '' : 'primary'}
-            disabled={busy}
-            onClick={() => void run(() => copy(client, snippets[client]))}
-            aria-live="polite"
+            className={configured ? '' : 'primary'}
+            disabled={busy || !mcp.scriptExists}
+            onClick={() => void run(install)}
           >
-            <Icon name={copied === client ? 'check' : 'copy'} size={15} />
-            {copied === client ? t.copied : labels[client]}
+            {configured
+              ? zh
+                ? '重新配置'
+                : 'Reconfigure'
+              : zh
+                ? `一键配置 ${title}`
+                : `Configure ${title}`}
           </button>
+          {copyButton(
+            'prompt',
+            buildAgentPrompt(mcp, identities, lang, client),
+            zh ? '复制接入提示词' : 'Copy setup prompt'
+          )}
         </div>
-        {client === 'codex' && installed?.ok && (
+        {installed?.ok && (
           <div role="status" className="note ok">
             {
               {
@@ -164,23 +174,47 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
               }[installed.action]
             }
             {installed.backup ? t.backupNote : ''}
-            {t.restartCodex}
           </div>
         )}
-        <pre className="snippet" tabIndex={0}>
-          {snippets[client]}
-        </pre>
-        {client !== 'cli' && (
-          <p className="verification">
-            <Icon name="terminal" />
-            <span>
-              {zh
-                ? '重启客户端后，让 Agent 调用 '
-                : 'Restart the client, then ask your agent to call '}
-              <code>list_identities</code>
-              {zh ? '。能返回身份列表即表示连接成功。' : ' to verify the identity list.'}
-            </span>
+        <details key={client}>
+          <summary>{zh ? '手动配置' : 'Manual setup'}</summary>
+          <p>
+            {codex
+              ? zh
+                ? '将以下配置合并到上方文件。'
+                : 'Merge this section into the file above.'
+              : zh
+                ? '在本机终端执行以下命令。'
+                : 'Run this command in your terminal.'}
           </p>
+          <pre className="snippet" tabIndex={0}>
+            {snippet}
+          </pre>
+          {copyButton('manual', snippet, codex ? t.copyToml : t.copyClaude)}
+        </details>
+        <hr />
+        <h2>{zh ? '2 · 验证连接' : '2 · Verify the connection'}</h2>
+        <p>
+          {zh
+            ? `保持 Personae 运行，重启 ${title}，在新对话中发送下面的提示。返回身份数量即表示连接成功，即使数量为 0。`
+            : `Keep Personae running, restart ${title} and send this in a new conversation. An identity count, even zero, confirms the connection.`}
+        </p>
+        {!codex && (
+          <p>
+            {zh
+              ? '请在你信任的项目中打开 Claude Code，用 /mcp 查看状态。未信任的目录可能会跳过连接检查。'
+              : 'Open Claude Code in a project you trust and check /mcp. Claude Code may skip the connection check in untrusted folders.'}
+          </p>
+        )}
+        <p className="verification">
+          <Icon name="terminal" />
+          {verify}
+        </p>
+        {copyButton(
+          'verify',
+          verify,
+          zh ? '复制验证提示词' : 'Copy verification prompt',
+          configured
         )}
         {error && (
           <div className="err" role="alert">
@@ -200,6 +234,16 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
         </div>
         <details>
           <summary>{zh ? '路径与诊断' : 'Paths and diagnostics'}</summary>
+          <p>
+            {zh
+              ? '已安装 Personae CLI 时也可以在终端检查连接。'
+              : 'With the Personae CLI installed, check the connection in your terminal.'}
+          </p>
+          {copyButton(
+            'cli',
+            'personae doctor',
+            zh ? '复制 personae doctor' : 'Copy personae doctor'
+          )}
           <dl>
             {runtime.map(([title, value]) => (
               <div key={title}>

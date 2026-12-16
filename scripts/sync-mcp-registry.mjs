@@ -76,31 +76,6 @@ writeFileSync(
   ) + '\n'
 )
 
-// Chat runs within a user-selected identity. Never allow a model to choose it.
-const chatNames = new Set([
-  'snapshot',
-  'navigate',
-  'click',
-  'fill',
-  'scroll',
-  'press',
-  'get_text',
-  'get_url',
-  'wait_for',
-  'list_tabs',
-  'create_tab',
-  'select'
-])
-const chatTools = catalog
-  .filter((tool) => chatNames.has(tool.name))
-  .map(({ name, description, inputSchema }) => {
-    const parameters = structuredClone(inputSchema)
-    delete parameters.properties.identity
-    parameters.required = parameters.required.filter((k) => k !== 'identity')
-    return { type: 'function', function: { name, description, parameters } }
-  })
-writeFileSync(join(root, 'src/shared/chat-tools.json'), JSON.stringify(chatTools, null, 2) + '\n')
-
 // Generate input typings so new commands cannot drift across clients.
 function tsType(schema) {
   if (schema.enum) return schema.enum.map((v) => JSON.stringify(v)).join(' | ')

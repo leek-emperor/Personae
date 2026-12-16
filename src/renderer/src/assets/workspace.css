@@ -116,8 +116,7 @@
 .ws-item > .err {
   margin: 10px 0 0;
 }
-.ws-settings,
-.ws-chat {
+.ws-settings {
   margin-top: 12px;
 }
 .ws-settings summary {

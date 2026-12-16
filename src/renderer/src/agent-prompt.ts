@@ -5,17 +5,19 @@ import type { Lang } from './i18n'
 export function buildAgentPrompt(
   mcp: McpSetupInfo,
   identities: IdentityState[],
-  lang: Lang = 'en'
+  lang: Lang,
+  client: 'codex' | 'claude'
 ): string {
-  const config = `Codex · ${mcp.codexConfigPath}
+  const config =
+    client === 'codex'
+      ? `Codex · ${mcp.codexConfigPath}
 
-${mcp.codexToml}
-
-Claude Code
+${mcp.codexToml}`
+      : `Claude Code
 
 ${mcp.claudeCommand}`
   if (lang === 'zh') {
-    return `请连接本机运行的 Personae 多身份浏览器。根据你的客户端选择以下一种配置，保留其他配置项。使用应用自带的运行时。
+    return `请连接本机运行的 Personae 多身份浏览器。使用下方配置，保留其他配置项。使用应用自带的运行时。
 
 ${config}
 
@@ -27,7 +29,7 @@ ${config}
 - 通过 list_skills 和 get_skill 查找已录制的流程。用 load_skill({section:'act'}) 查看批量操作说明。
 - 登录或授权需要我处理时调用 request_takeover，等待我交还控制权。任务结束后调用 release_session。`
   }
-  return `Connect to the local Personae browser using the matching setup below. Preserve unrelated settings and use the bundled runtime.
+  return `Connect to the local Personae browser using the setup below. Preserve unrelated settings and use the bundled runtime.
 
 ${config}
 

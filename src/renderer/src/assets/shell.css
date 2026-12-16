@@ -353,6 +353,10 @@
   margin-left: auto;
 }
 .setup .verification {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg);
+  margin-bottom: 14px;
   font-size: 12px;
 }
 .verification svg {
@@ -489,4 +493,13 @@
   .setup {
     padding: 12px;
   }
+}
+.setup hr {
+  margin: 22px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.setup .verification {
+  align-items: flex-start;
+  line-height: 1.65;
 }

@@ -290,8 +290,8 @@ function App(): React.JSX.Element {
                     ? '仅保留本次运行的最近 300 条操作，不含输入和页面内容。'
                     : 'Up to 300 recent actions in memory. Inputs and page content stay out of this log.'
                   : zh
-                    ? '接入本机浏览器并检查连接状态。'
-                    : 'Set up a client and check your local connection.'}
+                    ? '连接 Codex 或 Claude Code，使用本机浏览器。'
+                    : 'Connect Codex or Claude Code to your local browser.'}
             </p>
           </div>
           <div className="utilities">

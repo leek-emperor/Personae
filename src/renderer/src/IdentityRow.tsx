@@ -3,7 +3,6 @@ import type { IdentityState } from '../../preload/types'
 import type { Session, Account, Permissions } from '../../shared/sessions'
 import { DICTS, type Lang } from './i18n'
 import Recorder from './Recorder'
-import Chat from './Chat'
 import Remote from './Remote'
 import { IdentitySettings } from './IdentitySettings'
 
@@ -56,8 +55,6 @@ export function IdentityRow({
     drawer.current?.showModal()
   }
 
-  const [chat, setChat] = useState(false)
-  const [startedChat, setStartedChat] = useState(false)
   const host = site(item.currentUrl || item.homeUrl)
   const expired = accounts.filter((account) => account.status === 'signed_out')
   const current = accounts.find((account) => account.host === host)
@@ -176,19 +173,6 @@ export function IdentityRow({
           />
           <button
             className="ws-icon"
-            title={zh ? '对话' : 'Chat'}
-            aria-expanded={chat}
-            onClick={() => {
-              setStartedChat(true)
-              setChat(!chat)
-            }}
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path d="M5 18a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 3v-3zM8 9h8m-8 4h5" />
-            </svg>
-          </button>
-          <button
-            className="ws-icon"
             title={zh ? '管理身份' : 'Manage identity'}
             aria-haspopup="dialog"
             onClick={manage}
@@ -276,11 +260,6 @@ export function IdentityRow({
       {error && !settings && (
         <div className="err" role="alert">
           {error}
-        </div>
-      )}
-      {startedChat && (
-        <div hidden={!chat} className="ws-chat">
-          <Chat identity={identity} lang={lang} />
         </div>
       )}
       <dialog
