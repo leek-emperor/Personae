@@ -1,4 +1,4 @@
-import { bindStrip, refreshStrips, setupStrip } from './window-strip'
+import { bindStrip, refreshStrips, setupStrip, windowFrame } from './window-strip'
 import { bindUpdates, identityChanged } from './events'
 import { dispatch } from './runtime'
 import { setupSessions, forgetSession } from './sessions'
@@ -34,7 +34,7 @@ let mainWindow: BrowserWindow | null = null
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1220,
-    frame: false,
+    ...windowFrame,
     minWidth: 780,
     minHeight: 540,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#191a1c' : '#ffffff',

@@ -9,6 +9,7 @@ type State = {
 const api = (
   window as unknown as {
     strip: {
+      mac: boolean
       action: (name: string, id?: string) => Promise<void>
       subscribe: (fn: (state: State) => void) => void
     }
@@ -42,7 +43,10 @@ let previous: string | undefined
 nav.onwheel = (e) => {
   if (e.deltaY) nav.scrollLeft += e.deltaY
 }
-document.querySelector<HTMLElement>('.space')!.ondblclick = () => void api.action('maximize')
+if (api.mac) {
+  document.documentElement.classList.add('mac')
+  document.querySelector('aside')?.remove()
+} else document.querySelector<HTMLElement>('.space')!.ondblclick = () => void api.action('maximize')
 api.subscribe((state) => {
   const key = JSON.stringify(state)
   if (previous === key) return
@@ -68,13 +72,15 @@ api.subscribe((state) => {
   )
   toggle.hidden = !active
   toggle.onclick = () => void api.action(move, active ?? undefined)
-  button('minimize', zh ? '最小化' : 'Minimize', 'minimize')
-  button(
-    'maximize',
-    maximized ? (zh ? '还原' : 'Restore') : zh ? '最大化' : 'Maximize',
-    maximized ? 'restore' : 'maximize'
-  )
-  button('close', zh ? '关闭窗口' : 'Close window', 'close')
+  if (!api.mac) {
+    button('minimize', zh ? '最小化' : 'Minimize', 'minimize')
+    button(
+      'maximize',
+      maximized ? (zh ? '还原' : 'Restore') : zh ? '最大化' : 'Maximize',
+      maximized ? 'restore' : 'maximize'
+    )
+    button('close', zh ? '关闭窗口' : 'Close window', 'close')
+  }
   const focused = document.activeElement
   const old = nav.scrollLeft
   nav.replaceChildren(

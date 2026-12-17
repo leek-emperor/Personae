@@ -10,6 +10,12 @@ let theme = 'light',
   lang = 'en'
 const height = 42
 
+// Keep AppKit's native window buttons and full-screen behavior on macOS.
+export const windowFrame =
+  process.platform === 'darwin'
+    ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 14, y: 14 } }
+    : { frame: false }
+
 function mount(win: BrowserWindow, id?: string): void {
   const view = id ? null : new WebContentsView({ webPreferences: { preload, sandbox: true } })
   const wc = view?.webContents ?? win.webContents
@@ -63,7 +69,7 @@ export function bindStrip(win: BrowserWindow): void {
       height: 820,
       minWidth: 550,
       minHeight: 380,
-      frame: false,
+      ...windowFrame,
       autoHideMenuBar: true,
       show: false,
       webPreferences: { preload, sandbox: true }
