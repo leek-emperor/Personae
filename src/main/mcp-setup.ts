@@ -1,7 +1,9 @@
+import type { InstallResult } from '../preload/types'
+import { randomUUID } from 'crypto'
 import { app } from 'electron'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { existsSync } from 'fs'
-import { readFile, writeFile, mkdir, copyFile } from 'fs/promises'
+import { readFile, writeFile, mkdir, rename, rm, lstat } from 'fs/promises'
 import { homedir } from 'os'
 import { agentBrowserPath } from './agent-bridge'
 import { spliceTomlSection } from './toml'
@@ -34,6 +36,7 @@ export type McpSetupInfo = {
   /** 要写入的 TOML 片段 */
   codexToml: string
   /** claude code 的等价命令 */
+  claudeConfigPath: string
   claudeCommand: string
   /** 脚本是否就位 */
   scriptExists: boolean
@@ -103,13 +106,18 @@ export function buildCodexToml(): string {
 export function getMcpSetupInfo(): McpSetupInfo {
   const script = mcpScriptPath()
   const runtime = nodeRuntimePath()
+  const quote = (value: string): string =>
+    process.platform === 'win32'
+      ? JSON.stringify(value).replaceAll('\\\\', '\\')
+      : "'" + value.replaceAll("'", "'\\''") + "'"
   return {
     nodeRuntime: runtime,
     scriptPath: script,
     agentBrowser: agentBrowserPath(),
     codexConfigPath: codexConfigPath(),
     codexToml: buildCodexToml(),
-    claudeCommand: `claude mcp add ${SERVER_KEY} --env ELECTRON_RUN_AS_NODE=1 -- "${runtime}" "${script}"`,
+    claudeConfigPath: claudeConfigPath(),
+    claudeCommand: `claude mcp add --scope user ${SERVER_KEY} --env ELECTRON_RUN_AS_NODE=1 -- ${quote(runtime)} ${quote(script)}`,
     scriptExists: existsSync(script)
   }
 }
@@ -120,75 +128,129 @@ export function getMcpSetupInfo(): McpSetupInfo {
  * 幂等：若已存在同名 server 段，整段替换而不是重复追加。
  * 写入前备份原文件，避免破坏用户既有配置。
  */
-export async function installCodexConfig(): Promise<{
-  ok: boolean
-  path: string
-  action: 'created' | 'updated' | 'unchanged'
-  backup?: string
-  error?: string
-}> {
-  const path = codexConfigPath()
-  const block = buildCodexToml()
-
-  try {
-    await mkdir(join(path, '..'), { recursive: true })
-
-    let existing = ''
-    let fileExists = false
-    try {
-      existing = await readFile(path, 'utf8')
-      fileExists = true
-    } catch {
-      // 首次创建
+export function installCodexConfig(): Promise<InstallResult> {
+  return install(codexConfigPath(), (raw) => {
+    const block = buildCodexToml()
+    if (matchesCodex(raw) && !LEGACY_SERVER_KEYS.some((k) => raw.includes(`[mcp_servers.${k}]`)))
+      return raw
+    for (const key of LEGACY_SERVER_KEYS) raw = spliceTomlSection(raw, key, null)
+    const next = spliceTomlSection(raw, SERVER_KEY, block)
+    if (next !== raw || matchesCodex(raw)) return next
+    if (/^\s*\[\s*mcp_servers\s*\.\s*["']?personae["']?\s*[.\]]/m.test(raw)) {
+      throw Error('Custom personae section detected. Merge the TOML snippet manually.')
     }
+    return (raw.trim() ? raw.trimEnd() + '\n\n' : '') + block + '\n'
+  })
+}
 
-    // 当前段已是最新、且没有旧名残留时才算 unchanged。
-    // 不能只判断前者 —— 改名后用户的配置里往往「新段已写入 + 旧段还在」，
-    // 那种情况必须继续走下去把旧段清掉。
-    const hasLegacy = LEGACY_SERVER_KEYS.some((k) => existing.includes(`[mcp_servers.${k}]`))
-    if (fileExists && existing.includes(block.trim()) && !hasLegacy) {
-      return { ok: true, path, action: 'unchanged' }
-    }
-
-    let backup: string | undefined
-    if (fileExists) {
-      backup = `${path}.bak-${Date.now()}`
-      await copyFile(path, backup)
-    }
-
-    // 先清掉改名前遗留的段，再写当前段。
-    // 不清的话 codex 里会同时注册两个 server，旧的那个指向已不存在的
-    // 可执行文件路径，每次启动都报连接失败。
-    let working = existing
-    for (const legacy of LEGACY_SERVER_KEYS) {
-      working = spliceTomlSection(working, legacy, null)
-    }
-
-    let next: string
-    if (working.includes(`[mcp_servers.${SERVER_KEY}]`)) {
-      next = spliceTomlSection(working, SERVER_KEY, block)
-    } else {
-      const sep = working.trim() ? '\n\n' : ''
-      next = `${working.trimEnd()}${sep}${block}\n`
-    }
-
-    await writeFile(path, next, 'utf8')
-    return { ok: true, path, action: fileExists ? 'updated' : 'created', backup }
-  } catch (err) {
-    return {
-      ok: false,
-      path,
-      action: 'unchanged',
-      error: err instanceof Error ? err.message : String(err)
-    }
-  }
+function matchesCodex(raw: string): boolean {
+  return raw.replace(/\r\n/g, '\n').includes(buildCodexToml())
 }
 
 export async function isCodexConfigured(): Promise<boolean> {
   try {
-    const raw = await readFile(codexConfigPath(), 'utf8')
-    return raw.includes(`[mcp_servers.${SERVER_KEY}]`)
+    return matchesCodex(await readFile(codexConfigPath(), 'utf8'))
   } catch {
     return false
+  }
+}
+
+function claudeConfigPath(): string {
+  return join(process.env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json')
+}
+
+function claudeServer(): {
+  type: string
+  command: string
+  args: string[]
+  env: Record<string, unknown>
+} {
+  return {
+    type: 'stdio',
+    command: nodeRuntimePath(),
+    args: [mcpScriptPath()],
+    env: { ELECTRON_RUN_AS_NODE: '1' }
+  }
+}
+
+function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw Error('Invalid Claude Code configuration')
+  return value as Record<string, unknown>
+}
+
+function configureClaude(raw: string): string {
+  const config = object(JSON.parse(raw))
+  const servers = config.mcpServers === undefined ? {} : object(config.mcpServers)
+  const current = servers[SERVER_KEY]
+  const desired = claudeServer()
+  if (current !== undefined) {
+    const old = object(current)
+    const env = old.env === undefined ? {} : object(old.env)
+    if (
+      (old.type ?? 'stdio') === 'stdio' &&
+      old.command === desired.command &&
+      JSON.stringify(old.args) === JSON.stringify(desired.args) &&
+      env.ELECTRON_RUN_AS_NODE === '1'
+    )
+      return raw
+    desired.env = { ...env, ...desired.env }
+  }
+  config.mcpServers = { ...servers, [SERVER_KEY]: desired }
+  return JSON.stringify(config, null, 2) + '\n'
+}
+
+export async function isClaudeConfigured(): Promise<boolean> {
+  try {
+    const raw = await readFile(claudeConfigPath(), 'utf8')
+    return configureClaude(raw) === raw
+  } catch {
+    return false
+  }
+}
+
+export function installClaudeConfig(): Promise<InstallResult> {
+  return install(claudeConfigPath(), configureClaude, '{}')
+}
+
+async function install(
+  path: string,
+  update: (raw: string) => string,
+  initial = ''
+): Promise<InstallResult> {
+  const temp = path + '.tmp-' + randomUUID()
+  try {
+    if (!existsSync(mcpScriptPath())) throw Error('Missing Personae MCP server')
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    let raw: string | undefined
+    try {
+      if (!(await lstat(path)).isFile()) throw Error('Please configure linked files manually')
+      raw = await readFile(path, 'utf8')
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+    }
+    const next = update(raw ?? initial)
+    if (raw === next) return { ok: true, path, action: 'unchanged' }
+    const options = { flag: 'wx', mode: 0o600 }
+    if (raw === undefined) {
+      await writeFile(path, next, options)
+      return { ok: true, path, action: 'created' }
+    }
+    const backup = path + '.bak-' + Date.now()
+    await writeFile(backup, raw, options)
+    await writeFile(temp, next, options)
+    if ((await readFile(path, 'utf8')) !== raw)
+      throw Error('Configuration changed during setup. Try again.')
+    await rename(temp, path)
+    return { ok: true, path, action: 'updated', backup }
+  } catch (e) {
+    return {
+      ok: false,
+      path,
+      action: 'unchanged',
+      error: e instanceof Error ? e.message : String(e)
+    }
+  } finally {
+    await rm(temp, { force: true }).catch(() => {})
   }
 }

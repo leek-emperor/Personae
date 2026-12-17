@@ -1,10 +1,10 @@
 import { BrowserWindow, WebContentsView, session, app, ipcMain, net } from 'electron'
-import { writeFile, readFile, mkdir } from 'fs/promises'
+import { writeFile, readFile, mkdir, rename } from 'fs/promises'
 import { join, dirname } from 'path'
 import { is } from '@electron-toolkit/utils'
-import { getTargetId } from './cdp'
+import { TabWorkspace, webUrl } from './workspace'
 import { identityColor } from '../shared/colors'
-import { classifyWindowOpen, type WindowOpenDisposition } from './window-open'
+import type { IdentityPreferences, TabState, ToolbarAction, ToolbarStatus } from '../shared/tabs'
 import { normalizeInput } from './url-input'
 import { parseProxyInput, buildProxyRules, type ProxyScheme, type ProxyFields } from './proxy'
 import { secretStore } from './secret-store'
@@ -12,7 +12,7 @@ import { secretStore } from './secret-store'
 export const DEFAULT_HOME = 'https://www.baidu.com'
 
 /** 顶栏高度，与 chrome.html 里的 --h 保持一致 */
-const CHROME_HEIGHT = 44
+const CHROME_HEIGHT = 80
 
 /** 测试连接时用来回显出口 IP 的服务（返回 {"ip":"x.x.x.x"}） */
 const IP_ECHO_URL = 'https://api.ipify.org?format=json'
@@ -28,7 +28,7 @@ export type ProxyConfig = {
   username?: string
 }
 
-export type Identity = {
+export type Identity = IdentityPreferences & {
   /** 稳定 id，作为 partition 名与 agent-browser session 名的基础 */
   id: string
   name: string
@@ -62,12 +62,14 @@ export type IdentityState = Omit<Identity, 'proxy'> & {
    * 每个子窗口是独立的 CDP target，agent 可用 targetId 单独寻址。
    */
   children: ChildWindowState[]
+  tabs: TabState[]
   /** 代理状态（不含密码明文）；未配置则为 null */
   proxy: ProxyState | null
 }
 
 /** 一个被追踪的子窗口（弹窗）。归属某个身份，随主窗口关闭而消失。 */
 export type ChildWindowState = {
+  openerTabId?: string
   targetId: string | null
   url: string | null
   title: string | null
@@ -80,7 +82,7 @@ type Listener = () => void
  *
  * 设计约束（决定了 agent-browser 能不能可靠指定身份）：
  *   1. 一个身份 = 一个 persist: partition = 一个 BrowserWindow，严格一对一
- *   2. 所有跳转都拦在本窗口内，不产生新 target、不外溢到系统浏览器
+ *   2. Each window owns its tab and popup collection. Unspecified targets follow the active tab.
  *   3. partition ↔ targetId 映射由主进程维护 —— CDP 侧看不到 partition 概念，
  *      这层映射是外部 agent 能定位身份的唯一依据
  */
@@ -89,29 +91,26 @@ class IdentityManager {
   private windows = new Map<string, BrowserWindow>()
   /** 顶栏视图（本地 chrome.html） */
   private chromes = new Map<string, WebContentsView>()
-  /** 内容视图（第三方网页，partition 生效处；agent 操作的就是它） */
-  private contents = new Map<string, WebContentsView>()
-  /**
-   * 每个身份当前打开的子窗口（弹窗）。
-   * 一个身份可同时有多个（虽少见），故用数组。子窗口关闭时从中移除。
-   */
-  private children = new Map<string, Set<BrowserWindow>>()
-  /** 子窗口 webContents.id → CDP targetId，供 agent 单独寻址弹窗 */
-  private childTargetIds = new Map<number, string>()
-  /**
-   * 每个身份内容视图最近一次真实用户输入的时间戳。
-   * 用于判定 window.open 是否由用户手势触发（弹窗拦截的唯一依据）。
-   */
-  private lastInputAt = new Map<string, number>()
+  private workspaces = new Map<string, TabWorkspace>()
+  private opening = new Map<string, Promise<IdentityState>>()
+  private toolbar = new Map<string, ToolbarStatus>()
+  private toolbarHandler?: (id: string, action: ToolbarAction) => void
+  private writing: Promise<void> = Promise.resolve()
   /** 每个身份的状态推送函数 */
   private pushers = new Map<string, () => void>()
-  private targetIds = new Map<string, string>()
   private listeners = new Set<Listener>()
   private storePath = join(app.getPath('userData'), 'identities.json')
   /**
    * 顶栏语言。主界面切换后经 IPC 设进来，再推给所有已打开的顶栏。
    * 默认 en —— 面向英文开发者社区，无法判断时英文更安全。
    */
+  private theme: 'light' | 'dark' = 'dark'
+  setTheme(theme: 'light' | 'dark'): void {
+    if ((theme === 'dark' || theme === 'light') && theme !== this.theme) {
+      this.theme = theme
+      this.pushAll()
+    }
+  }
   private lang = 'en'
 
   /**
@@ -158,13 +157,15 @@ class IdentityManager {
     }
   }
 
-  private async persist(): Promise<void> {
-    try {
+  private persist(): Promise<void> {
+    const pending = this.writing.then(async () => {
       await mkdir(dirname(this.storePath), { recursive: true })
-      await writeFile(this.storePath, JSON.stringify([...this.identities.values()], null, 2))
-    } catch (err) {
-      console.error('[identity] 持久化失败:', err)
-    }
+      const tmp = this.storePath + '.tmp'
+      await writeFile(tmp, JSON.stringify([...this.identities.values()], null, 2), { mode: 0o600 })
+      await rename(tmp, this.storePath)
+    })
+    this.writing = pending.catch((err) => console.error('[identity] save failed', err))
+    return pending
   }
 
   onChange(fn: Listener): void {
@@ -197,16 +198,17 @@ class IdentityManager {
         const win = this.windows.get(it.id)
         const alive = !!win && !win.isDestroyed()
         // url / title 必须读内容视图而非外壳窗口 —— 外壳本身不加载远端内容
-        const cwc = this.contents.get(it.id)?.webContents
+        const cwc = this.workspaces.get(it.id)?.current
         const contentAlive = alive && !!cwc && !cwc.isDestroyed()
         return {
           ...it,
           partition: this.partitionOf(it.id),
           isOpen: alive,
-          targetId: this.targetIds.get(it.id) ?? null,
+          targetId: this.workspaces.get(it.id)?.targetId ?? null,
           currentUrl: contentAlive ? cwc.getURL() : null,
           title: contentAlive ? cwc.getTitle() : null,
-          children: this.childStates(it.id),
+          children: this.workspaces.get(it.id)?.children() ?? [],
+          tabs: this.workspaces.get(it.id)?.list() ?? [],
           proxy: this.proxyStateOf(it)
         }
       })
@@ -225,22 +227,86 @@ class IdentityManager {
     }
   }
 
-  /** 收集某身份当前存活子窗口的状态（供列表 / agent 使用）。 */
-  private childStates(id: string): ChildWindowState[] {
-    const set = this.children.get(id)
-    if (!set) return []
-    const out: ChildWindowState[] = []
-    for (const win of set) {
-      if (win.isDestroyed()) continue
-      const wc = win.webContents
-      if (wc.isDestroyed()) continue
-      out.push({
-        targetId: this.childTargetIds.get(wc.id) ?? null,
-        url: wc.getURL() || null,
-        title: wc.getTitle() || null
-      })
+  setToolbar(id: string, status: ToolbarStatus | null): void {
+    if (status) this.toolbar.set(id, status)
+    else this.toolbar.delete(id)
+    this.pushers.get(id)?.()
+  }
+
+  onToolbar(handler: (id: string, action: ToolbarAction) => void): void {
+    this.toolbarHandler = handler
+  }
+
+  pointer(wc: Electron.WebContents, x: number, y: number): void {
+    if (wc.isDestroyed() || !Number.isFinite(x) || !Number.isFinite(y)) return
+    void wc
+      .executeJavaScriptInIsolatedWorld(999, [
+        {
+          code: `(()=>{
+      const pointer = document.createElement('div')
+      pointer.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;left:${x}px;top:${y}px;width:18px;height:18px;border-radius:50%;border:2px solid white;background:#2479ffb0;box-shadow:0 0 0 4px #2479ff55'
+      document.documentElement.append(pointer)
+      pointer.animate([{transform:'translate(-50%,-50%) scale(.5)'},{transform:'translate(-50%,-50%) scale(1.6)',opacity:0}],{duration:720,fill:'both'})
+      setTimeout(()=>pointer.remove(),750)
+    })()`
+        }
+      ])
+      .catch(() => undefined)
+  }
+
+  page(id: string, target?: string): Electron.WebContents {
+    const workspace = this.workspaces.get(id)
+    if (!workspace) throw new Error('IDENTITY_NOT_OPEN')
+    return workspace.page(target)
+  }
+
+  async command(name: string, args: Record<string, unknown>): Promise<unknown> {
+    const id = String(args.identity)
+    const identity = this.identities.get(id)
+    if (!identity) throw new Error('IDENTITY_NOT_FOUND')
+    const workspace = this.workspaces.get(id)
+    if (name === 'identity_stats')
+      return workspace?.stats() ?? { memoryKB: 0, cpu: 0, tabs: 0, suspended: 0, processes: 0 }
+    if (name === 'list_tabs') return workspace?.list() ?? []
+    if (name === 'update_identity') {
+      const patch: Partial<Identity> = {}
+      const label = (v: unknown): string => {
+        if (typeof v !== 'string' || v.length > 128)
+          throw new Error('Expected text up to 128 characters')
+        return v.trim()
+      }
+      if (args.name !== undefined) {
+        patch.name = label(args.name)
+        if (!patch.name) throw new Error('Name required')
+      }
+      if (args.homeUrl !== undefined) patch.homeUrl = webUrl(args.homeUrl)
+      if (args.group !== undefined) patch.group = label(args.group)
+      for (const key of ['tags', 'favorites'] as const) {
+        const raw = args[key]
+        if (raw === undefined) continue
+        if (!Array.isArray(raw) || raw.length > 200) throw new Error('Expected up to 200 items')
+        patch[key] = [...new Set(raw.map(key === 'tags' ? label : webUrl).filter(Boolean))]
+      }
+      if (args.idleMinutes !== undefined) {
+        const n = args.idleMinutes
+        if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0 || n > 10080)
+          throw new Error('Expected 0–10080 idle minutes')
+        patch.idleMinutes = n
+      }
+      Object.assign(identity, patch)
+      workspace?.updatePolicy()
+      await this.persist()
+      this.pushers.get(id)?.()
+      this.emit()
+      return this.list().find((i) => i.id === id)
     }
-    return out
+    if (!workspace) throw new Error('IDENTITY_NOT_OPEN')
+    if (name === 'create_tab')
+      return workspace.create(webUrl(args.url ?? identity.homeUrl), args.background === true)
+    if (typeof args.target !== 'string' || !args.target) throw new Error('TAB_REQUIRED')
+    if (name === 'activate_tab') return workspace.activate(args.target)
+    if (name === 'close_tab') return workspace.close(args.target)
+    throw new Error('UNKNOWN_TAB_COMMAND')
   }
 
   async add(name: string, homeUrl = DEFAULT_HOME): Promise<IdentityState> {
@@ -248,7 +314,7 @@ class IdentityManager {
     const identity: Identity = {
       id,
       name: name.trim() || `Identity ${this.identities.size + 1}`,
-      homeUrl: homeUrl.trim() || DEFAULT_HOME,
+      homeUrl: webUrl(normalizeInput(homeUrl.trim() || DEFAULT_HOME)),
       createdAt: Date.now()
     }
     this.identities.set(id, identity)
@@ -260,7 +326,6 @@ class IdentityManager {
   async remove(id: string): Promise<void> {
     this.closeWindow(id)
     this.identities.delete(id)
-    this.targetIds.delete(id)
     await this.persist()
     this.emit()
     // 身份色按列表序号取，删掉靠前的一个会让后面所有身份的颜色前移。
@@ -279,33 +344,48 @@ class IdentityManager {
    * 返回时 targetId 已解析完成，保证调用方拿到的映射可直接给 agent 用。
    */
   async openWindow(id: string): Promise<IdentityState> {
+    const pending = this.opening.get(id)
+    if (pending) return pending
+    const task = this.ensureWindow(id)
+    this.opening.set(id, task)
+    try {
+      return await task
+    } finally {
+      this.opening.delete(id)
+    }
+  }
+
+  private async ensureWindow(id: string): Promise<IdentityState> {
     const identity = this.identities.get(id)
     if (!identity) throw new Error(`身份不存在: ${id}`)
 
     const existing = this.windows.get(id)
     if (existing && !existing.isDestroyed()) {
+      if (existing.isMinimized()) existing.restore()
       existing.show()
       existing.focus()
       return this.list().find((x) => x.id === id)!
     }
 
     const partition = this.partitionOf(id)
-    // 显式先建 session，确保 partition 在 window 创建前就存在
-    const sess = session.fromPartition(partition)
-    // 应用代理（或显式清除）—— 必须在内容视图 loadURL 之前，
-    // 否则首个请求会走直连，代理配置对它不生效。
     await this.applyProxyToSession(identity)
-    void sess
+    if (!this.identities.has(id)) throw new Error('IDENTITY_REMOVED')
+    const homeUrl = webUrl(normalizeInput(identity.homeUrl))
+    identity.homeUrl = homeUrl
+    identity.lastUsedAt = Date.now()
+    void this.persist().catch(() => undefined)
 
     // ── 窗口结构：顶栏 + 内容区 ────────────────────────────────────
     // 用 WebContentsView（Electron 30+ 的官方方案）而不是 <webview> 标签：
     //   · <webview> 官方已不推荐，且 agent-browser 连 webview target 时会报
     //     "No page found"（它假设连接解析到 page 级 target）
     //   · WebContentsView 的内容区就是一个独立的 type=page target，
-    //     agent-browser 可以正常操作，「一身份一 target」的前提得以保持
+    //     前台和后台页面均可由 Agent 独立寻址
     //
     // 顶栏是本地 chrome.html，内容区加载第三方网页，两者进程隔离。
     const win = new BrowserWindow({
+      minWidth: 520,
+      minHeight: 320,
       width: 1180,
       height: 820,
       title: `${identity.name} — ${partition}`,
@@ -328,25 +408,31 @@ class IdentityManager {
       }
     })
 
-    // 内容区：身份 partition 生效在这里，且刻意不给 preload
-    const content = new WebContentsView({
-      webPreferences: {
-        partition,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true
+    win.contentView.addChildView(chrome)
+    this.windows.set(id, win)
+    this.chromes.set(id, chrome)
+    const workspace = new TabWorkspace(win, identity, partition, {
+      focusAddress: () => {
+        if (chrome.webContents.isDestroyed()) return
+        chrome.webContents.focus()
+        chrome.webContents.send('chrome:address')
+      },
+      favorite: () => this.toggleFavorite(id),
+      changed: () => {
+        if (win.isDestroyed()) return
+        this.pushers.get(id)?.()
+        this.emit()
+      },
+      blocker: () => this.popupBlocker,
+      busy: () => this.toolbar.has(id),
+      pointer: (wc, x, y) => this.pointer(wc, x, y),
+      blocked: (url) => {
+        this.lastBlockedPopup = { identityId: id, url, at: Date.now() }
+        this.emit()
       }
     })
-
-    win.contentView.addChildView(chrome)
-    win.contentView.addChildView(content)
-
-    // WebRTC 防泄漏：配了代理的身份，禁止 WebRTC 走非代理的 UDP 通道，
-    // 否则真实 IP 会绕过代理从 RTCPeerConnection 的候选里暴露出去。
-    // 未配代理则保持默认，不影响正常音视频通话。
-    if (identity.proxy) {
-      content.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
-    }
+    workspace.bindShortcuts(chrome.webContents)
+    this.workspaces.set(id, workspace)
 
     // 外壳窗口自身必须加载点东西，并且必须有非空 title。
     //
@@ -393,7 +479,7 @@ class IdentityManager {
       if (win.isDestroyed()) return
       const { width, height } = win.getContentBounds()
       chrome.setBounds({ x: 0, y: 0, width, height: CHROME_HEIGHT })
-      content.setBounds({
+      workspace.layout({
         x: 0,
         y: CHROME_HEIGHT,
         width,
@@ -403,87 +489,20 @@ class IdentityManager {
     layout()
     win.on('resize', layout)
 
-    this.windows.set(id, win)
-    this.chromes.set(id, chrome)
-    this.contents.set(id, content)
-
-    // ── 约束 2：把跳转限制在内容区，弹窗归属本身份 ────────────────
-    // 三类去向，由 classifyWindowOpen 依据「协议 + disposition + 用户激活」判定：
-    //   · same-window —— target=_blank / 无 features 的普通链接：压回本视图导航，
-    //     无 opener、不新建 target，维持「一身份一主 target」。
-    //   · allow-child —— 用户手势触发的 window.open(带 features)：放行为受控子窗口，
-    //     保留 opener（OAuth 的 postMessage/close 依赖它），并归属本身份 shell。
-    //   · ignore —— 非 http(s)，或弹窗拦截器开启时的非用户激活弹窗（广告/pop-under）。
-    //
-    // 判定「用户激活」：内容视图上最近一次真实输入距现在 < 1s。脚本自动弹窗没有
-    // 这个前置输入，据此和真人点击区分开 —— 这是主流浏览器弹窗拦截的通用做法，
-    // 不看域名、不看内容，符合开源通用诉求。
-    this.lastInputAt.set(id, 0)
-    const ACTIVATION_INPUTS = new Set(['mouseDown', 'mouseUp', 'keyDown', 'char', 'touchStart'])
-    content.webContents.on('input-event', (_e, input) => {
-      if (ACTIVATION_INPUTS.has(input.type)) this.lastInputAt.set(id, Date.now())
-    })
-
-    content.webContents.setWindowOpenHandler((details) => {
-      const userActivated = Date.now() - (this.lastInputAt.get(id) ?? 0) < 1000
-      const decision = classifyWindowOpen({
-        url: details.url,
-        disposition: details.disposition as WindowOpenDisposition,
-        userActivated,
-        popupBlockerEnabled: this.popupBlocker
-      })
-
-      switch (decision) {
-        case 'same-window':
-          void content.webContents.loadURL(details.url)
-          return { action: 'deny' }
-
-        case 'ignore':
-          // 被拦截的弹窗（或非 http 协议）留个记录，界面按需提示。
-          if (/^https?:\/\//i.test(details.url)) {
-            this.lastBlockedPopup = { identityId: id, url: details.url, at: Date.now() }
-            this.emit()
-            console.warn(`[identity:${id}] 拦截非用户激活弹窗: ${details.url}`)
-          } else {
-            console.warn(`[identity:${id}] 忽略非 http(s) 跳转: ${details.url}`)
-          }
-          return { action: 'deny' }
-
-        case 'allow-child':
-          // 放行为归属本身份 shell 的受控子窗口：
-          //   · parent: win —— 浮在该身份窗口上、随之关联，不是乱飘的独立窗口
-          //   · 硬化 webPreferences，且不注入任何 preload（同内容区）
-          //   · outlivesOpener: false —— 主窗口关掉时子窗口一并收走
-          return {
-            action: 'allow',
-            outlivesOpener: false,
-            overrideBrowserWindowOptions: {
-              parent: win,
-              width: 520,
-              height: 640,
-              autoHideMenuBar: true,
-              webPreferences: {
-                partition,
-                contextIsolation: true,
-                nodeIntegration: false,
-                sandbox: true
-              }
-            }
-          }
-      }
-    })
-
-    // 子窗口创建后：登记归属、解析 targetId、挂递归 handler、绑生命周期。
-    content.webContents.on('did-create-window', (child) => {
-      void this.adoptChildWindow(id, child)
-    })
-
     // ── 顶栏状态同步 ──────────────────────────────────────────────
     const pushState = (): void => {
       if (win.isDestroyed() || chrome.webContents.isDestroyed()) return
-      const wc = content.webContents
+      const wc = workspace.current
+      if (!wc) return
+      win.setTitle(identity.name + ' — ' + wc.getTitle())
       chrome.webContents.send('chrome:state', {
-        url: wc.getURL() || null,
+        tabs: workspace.list(),
+        theme: this.theme,
+        failure: workspace.failure,
+        canReopen: workspace.canReopen,
+        favorites: identity.favorites ?? [],
+        agent: this.toolbar.get(id) ?? null,
+        url: workspace.failure?.url || wc.getURL() || null,
         title: wc.getTitle() || null,
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
@@ -499,36 +518,13 @@ class IdentityManager {
     }
     this.pushers.set(id, pushState)
 
-    const notify = (): void => {
-      pushState()
-      this.emit()
-    }
-    content.webContents.on('did-navigate', notify)
-    content.webContents.on('did-navigate-in-page', notify)
-    content.webContents.on('page-title-updated', notify)
-    content.webContents.on('did-start-loading', pushState)
-    content.webContents.on('did-stop-loading', notify)
-    // 窗口标题跟随内容页，便于用户在 Dock / 窗口列表里区分身份
-    content.webContents.on('page-title-updated', (_e, title) => {
-      if (!win.isDestroyed()) win.setTitle(`${identity.name} — ${title}`)
-    })
-
     win.on('closed', () => {
       this.windows.delete(id)
       this.chromes.delete(id)
-      this.contents.delete(id)
+      this.workspaces.delete(id)
       this.pushers.delete(id)
-      this.targetIds.delete(id)
-      this.lastInputAt.delete(id)
-      // 子窗口设了 parent: win 且 outlivesOpener: false，Electron 会连带关掉它们，
-      // 这里只清映射。逐个 destroy 是兜底（异常路径下可能没被连带关闭）。
-      const kids = this.children.get(id)
-      if (kids) {
-        for (const k of kids) {
-          if (!k.isDestroyed()) this.childTargetIds.delete(k.webContents.id)
-        }
-        this.children.delete(id)
-      }
+      workspace.destroy()
+      if (!chrome.webContents.isDestroyed()) chrome.webContents.close()
       this.emit()
     })
 
@@ -544,7 +540,7 @@ class IdentityManager {
       chromeHtml.startsWith('http')
         ? chrome.webContents.loadURL(chromeHtml)
         : chrome.webContents.loadFile(chromeHtml),
-      content.webContents.loadURL(identity.homeUrl)
+      workspace.create(homeUrl)
     ])
 
     // 顶栏 title 带上身份名，便于在 CDP target 列表里区分是哪个身份的框架页
@@ -565,110 +561,13 @@ class IdentityManager {
 
     pushState()
 
-    // 解析并登记 targetId —— 这是 agent 定位身份的关键。
-    // 注意用 content 而不是 win：agent 要操作的是内容页，不是顶栏。
-    const targetId = await getTargetId(content.webContents)
-    if (targetId) {
-      this.targetIds.set(id, targetId)
-    } else {
-      console.error(`[identity:${id}] targetId 解析失败，agent 将无法定位该身份`)
-    }
-
     this.emit()
     return this.list().find((x) => x.id === id)!
-  }
-
-  /**
-   * 接管一个新弹出的子窗口，使其归属指定身份：
-   *   · 登记到该身份的子窗口集合，解析并缓存 CDP targetId（agent 可单独寻址）；
-   *   · 递归挂 setWindowOpenHandler / did-create-window —— 子窗口自己再弹窗时，
-   *     同样按主内容区的规则处理，防止逃逸到系统浏览器或产生不受控窗口；
-   *   · 绑 closed，窗口消失时清理映射并刷新状态。
-   *
-   * 注意子窗口刻意不进 targetIds（那是「身份主 target」映射，一身份一条）。
-   * 子窗口是显式的附属 target，经 childTargetIds 暴露，主寻址契约不受影响。
-   */
-  private async adoptChildWindow(identityId: string, child: BrowserWindow): Promise<void> {
-    if (child.isDestroyed()) return
-
-    let set = this.children.get(identityId)
-    if (!set) {
-      set = new Set()
-      this.children.set(identityId, set)
-    }
-    set.add(child)
-
-    const wc = child.webContents
-    const wcId = wc.id
-
-    // 递归约束：子窗口再触发 window.open 时，同样按用户激活判定。
-    // 子窗口没有自己的输入时间戳表，用「宽松放行」不合适，这里复用父身份的
-    // 最近输入 —— 子窗口内的点击也会更新它（下方 input-event）。
-    const ACTIVATION_INPUTS = new Set(['mouseDown', 'mouseUp', 'keyDown', 'char', 'touchStart'])
-    wc.on('input-event', (_e, input) => {
-      if (ACTIVATION_INPUTS.has(input.type)) this.lastInputAt.set(identityId, Date.now())
-    })
-    wc.setWindowOpenHandler((details) => {
-      const userActivated = Date.now() - (this.lastInputAt.get(identityId) ?? 0) < 1000
-      const decision = classifyWindowOpen({
-        url: details.url,
-        disposition: details.disposition as WindowOpenDisposition,
-        userActivated,
-        popupBlockerEnabled: this.popupBlocker
-      })
-      if (decision === 'same-window') {
-        void wc.loadURL(details.url)
-        return { action: 'deny' }
-      }
-      if (decision === 'ignore') return { action: 'deny' }
-      return {
-        action: 'allow',
-        outlivesOpener: false,
-        overrideBrowserWindowOptions: {
-          parent: child,
-          width: 520,
-          height: 640,
-          autoHideMenuBar: true,
-          webPreferences: {
-            partition: this.partitionOf(identityId),
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true
-          }
-        }
-      }
-    })
-    wc.on('did-create-window', (grandchild) => {
-      void this.adoptChildWindow(identityId, grandchild)
-    })
-
-    // 子窗口导航 / 标题变化时刷新列表，让界面与 agent 看到最新 url
-    const refresh = (): void => this.emit()
-    wc.on('did-navigate', refresh)
-    wc.on('did-navigate-in-page', refresh)
-    wc.on('page-title-updated', refresh)
-
-    child.on('closed', () => {
-      this.childTargetIds.delete(wcId)
-      this.children.get(identityId)?.delete(child)
-      this.emit()
-    })
-
-    // 解析 targetId：子窗口也是独立 type=page target，用权威值而非 url/title。
-    const tid = await getTargetId(wc)
-    if (tid) this.childTargetIds.set(wcId, tid)
-    this.emit()
   }
 
   closeWindow(id: string): void {
     const win = this.windows.get(id)
     if (win && !win.isDestroyed()) win.close()
-    this.windows.delete(id)
-    this.targetIds.delete(id)
-    // pushers 也要清：pushState 内部虽有 isDestroyed 守卫、调用不会出错，
-    // 但反复开关窗口会让这个 Map 一直增长。
-    this.pushers.delete(id)
-    this.emit()
   }
 
   // ── 代理 ────────────────────────────────────────────────────────
@@ -716,12 +615,7 @@ class IdentityManager {
     await this.persist()
     await this.applyProxyToSession(identity)
 
-    // 已开窗口：即时同步 WebRTC 策略
-    const content = this.contents.get(id)
-    if (content && !content.webContents.isDestroyed()) {
-      content.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
-    }
-
+    this.workspaces.get(id)?.updatePolicy()
     this.emit()
     return this.list().find((x) => x.id === id)!
   }
@@ -736,12 +630,7 @@ class IdentityManager {
     await this.persist()
     await this.applyProxyToSession(identity)
 
-    const content = this.contents.get(id)
-    if (content && !content.webContents.isDestroyed()) {
-      // 恢复默认 WebRTC 行为
-      content.webContents.setWebRTCIPHandlingPolicy('default')
-    }
-
+    this.workspaces.get(id)?.updatePolicy()
     this.emit()
     return this.list().find((x) => x.id === id)!
   }
@@ -807,6 +696,9 @@ class IdentityManager {
     url: string | null
     isOpen: boolean
     children: ChildWindowState[]
+    tabs: TabState[]
+    group?: string
+    tags?: string[]
     proxy: ProxyState | null
   }> {
     return this.list().map((it) => ({
@@ -818,6 +710,9 @@ class IdentityManager {
       url: it.currentUrl,
       isOpen: it.isOpen,
       children: it.children,
+      tabs: it.tabs,
+      group: it.group,
+      tags: it.tags,
       proxy: it.proxy
     }))
   }
@@ -839,16 +734,7 @@ class IdentityManager {
    * 供 app.on('login') 定位是哪个身份触发了代理认证。
    */
   identityOfWebContents(wcId: number): string | null {
-    for (const [id, view] of this.contents) {
-      if (!view.webContents.isDestroyed() && view.webContents.id === wcId) return id
-    }
-    for (const [id, set] of this.children) {
-      for (const win of set) {
-        if (!win.isDestroyed() && !win.webContents.isDestroyed() && win.webContents.id === wcId) {
-          return id
-        }
-      }
-    }
+    for (const [id, workspace] of this.workspaces) if (workspace.owns(wcId)) return id
     return null
   }
 
@@ -866,41 +752,73 @@ class IdentityManager {
    * 关键点：动作一律作用在**内容视图**上，绝不作用在外壳窗口或顶栏，
    * 否则会把顶栏自己导航掉，或产生额外 target 破坏身份映射。
    */
-  registerChromeIpc(): void {
-    const contentOf = (wcId: number): WebContentsView | null => {
-      const id = this.identityOfChrome(wcId)
-      return id ? (this.contents.get(id) ?? null) : null
-    }
+  private toggleFavorite(id: string): void {
+    const url = this.workspaces.get(id)?.current?.getURL()
+    if (!url || !/^https?:/i.test(url)) return
+    const favorites = new Set(this.identities.get(id)?.favorites)
+    if (!favorites.delete(url)) favorites.add(url)
+    void this.command('update_identity', { identity: id, favorites: [...favorites] }).catch(() =>
+      this.pushers.get(id)?.()
+    )
+  }
 
+  registerChromeIpc(): void {
+    const contentOf = (wcId: number): Electron.WebContents | undefined => {
+      const id = this.identityOfChrome(wcId)
+      return id ? this.workspaces.get(id)?.current : undefined
+    }
+    ipcMain.on('chrome:control', (e, action: ToolbarAction) => {
+      const id = this.identityOfChrome(e.sender.id)
+      if (id && ['pause', 'takeover', 'resume'].includes(action)) this.toolbarHandler?.(id, action)
+    })
+    ipcMain.on('chrome:tab', (e, name: string, target?: string) => {
+      const id = this.identityOfChrome(e.sender.id)
+      if (!id) return
+      if (name === 'reopen_tab') return this.workspaces.get(id)?.reopen()
+      if (name === 'create_tab') return this.workspaces.get(id)?.newTab()
+      if (!['activate_tab', 'close_tab'].includes(name)) return
+      void this.command(name, { identity: id, target }).catch(() => this.pushers.get(id)?.())
+    })
+    ipcMain.on('chrome:favorite', (e) => {
+      const id = this.identityOfChrome(e.sender.id)
+      if (id) this.toggleFavorite(id)
+    })
     ipcMain.on('chrome:back', (e) => {
-      const wc = contentOf(e.sender.id)?.webContents
+      const wc = contentOf(e.sender.id)
       if (wc?.navigationHistory.canGoBack()) wc.navigationHistory.goBack()
     })
 
     ipcMain.on('chrome:forward', (e) => {
-      const wc = contentOf(e.sender.id)?.webContents
+      const wc = contentOf(e.sender.id)
       if (wc?.navigationHistory.canGoForward()) wc.navigationHistory.goForward()
     })
 
     ipcMain.on('chrome:reload', (e) => {
-      const wc = contentOf(e.sender.id)?.webContents
+      const wc = contentOf(e.sender.id)
       if (!wc) return
       // 加载中则停止，否则刷新 —— 与顶栏按钮的双态一致
       if (wc.isLoading()) wc.stop()
-      else wc.reload()
+      else {
+        const id = this.identityOfChrome(e.sender.id)
+        if (id) this.workspaces.get(id)?.reload()
+      }
     })
 
     ipcMain.on('chrome:home', (e) => {
       const id = this.identityOfChrome(e.sender.id)
       if (!id) return
       const home = this.identities.get(id)?.homeUrl ?? DEFAULT_HOME
-      void this.contents.get(id)?.webContents.loadURL(home)
+      void contentOf(e.sender.id)
+        ?.loadURL(normalizeInput(home))
+        .catch(() => undefined)
     })
 
     ipcMain.on('chrome:navigate', (e, raw: string) => {
-      const wc = contentOf(e.sender.id)?.webContents
+      const wc = contentOf(e.sender.id)
       if (!wc || !raw) return
-      void wc.loadURL(normalizeInput(raw))
+      wc.focus()
+      const url = normalizeInput(raw)
+      if (/^https?:\/\//i.test(url)) void wc.loadURL(url).catch(() => undefined)
     })
 
     ipcMain.on('chrome:refresh', (e) => {

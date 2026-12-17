@@ -1,0 +1,21 @@
+# Personae 开发约定
+
+Personae 为 Codex 和 Claude Code 提供可接管的浏览器。模型调用和任务规划留在外部客户端，桌面端负责身份隔离、授权、执行和录制。
+
+## 修改入口
+
+- **外部命令**：在 `packages/personae-mcp/catalog.mjs` 定义参数，MCP、CLI、SDK 和本地桥接共用这份契约。桌面执行从 `src/main/runtime.ts` 的 `dispatch` 进入。修改契约后运行 `npm run mcp:sync` 和 `npm run mcp:check`，检查生成差异。不要手改 `client.d.mts`。
+- **桌面控制**：权限、人工接管、录制管理等本地操作留在主进程。新增 IPC 时同步 `src/preload/index.ts` 和 `src/preload/types.ts`，不要把本地控制加入外部命令目录。
+- **客户端接入**：配置写入集中在 `src/main/mcp-setup.ts`。保留其他配置，变更前备份，重复配置应无变化。验证时将 `CODEX_HOME` 和 `CLAUDE_CONFIG_DIR` 指向临时目录。
+
+## 执行边界
+
+- 网页操作复用 `src/main/sessions.ts` 的会话检查。按身份和目标标签页执行，目标失效时不要回退到当前活动页。人工接管后停止自动操作。
+- 元素引用与原始 `snapshotId` 配对。页面变化后重新观察。点击、提交或回放中断时先核对已完成的步骤，避免重复执行。
+- 修改录制或导出时，用虚构数据检查草稿、导出文件和日志，确保没有密码、令牌或 Cookie。保留已有录制的可读性。
+
+## 按改动验证
+
+- 代码改动运行 `npm run typecheck` 和 `npm run lint`。优先复用现有检查，只为容易复发的边界问题补回归用例。
+- 涉及桥接、会话或页面执行时，在图形桌面运行 `npm run build` 后执行 `node scripts/smoke.mjs`。该脚本使用临时身份和本地网页。
+- 界面改动用 `pnpm dev` 走通受影响的操作，检查中英文、深浅色和最小窗口宽度。区分配置已写入、MCP 已连接和真实任务已完成。

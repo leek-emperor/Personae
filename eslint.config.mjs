@@ -6,7 +6,7 @@ import eslintPluginReactHooks from 'eslint-plugin-react-hooks'
 import eslintPluginReactRefresh from 'eslint-plugin-react-refresh'
 
 export default defineConfig(
-  { ignores: ['**/node_modules', '**/dist', '**/out', 'packages/personae-mcp/mcp-server.mjs'] },
+  { ignores: ['**/node_modules', '**/dist', '**/out', 'packages/personae-mcp/client.d.mts'] },
   tseslint.configs.recommended,
   eslintPluginReact.configs.flat.recommended,
   eslintPluginReact.configs.flat['jsx-runtime'],
@@ -31,7 +31,7 @@ export default defineConfig(
   // 构建脚本与 MCP server 是纯 Node ESM（非 TS）。
   // TS 专属规则（如 explicit-function-return-type）在这里没有意义，关掉。
   {
-    files: ['scripts/**/*.mjs', '*.mjs'],
+    files: ['scripts/**/*.mjs', 'packages/**/*.mjs', '*.mjs'],
     rules: {
       '@typescript-eslint/explicit-function-return-type': 'off'
     }

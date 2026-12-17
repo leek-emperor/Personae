@@ -8,19 +8,39 @@
     />
     <title>Navigation</title>
     <style>
-      /* 顶栏视觉与主界面同源：深蓝黑底、同一套强调色。
-         注意这里不能用主界面那两个 woff2 —— 顶栏是独立文档，
-         再各自加载一份字体不划算，而且导航栏内容以中文和符号为主，
-         系统字体已经够好。 */
+      /* Independent document. Match the workspace palette without loading web fonts. */
       :root {
-        --h: 44px;
-        --bg: #141926;
-        --bg2: #0b0e17;
-        --fg: #e8ecf4;
-        --dim: #6b7690;
-        --line: #232b3d;
-        --line-2: #33405c;
-        --accent: #5b9cff;
+        --h: 80px;
+        --bg: #27282b;
+        --bg2: #1d1e21;
+        --fg: #f2f3f5;
+        --dim: #a6abb3;
+        --line: #36383c;
+        --line-2: #4c4f55;
+        --accent: #96baff;
+        --strip: #191a1c;
+        --button: #35373a;
+        --hover: #414448;
+        --muted: #c4c7cc;
+        --warning: #f0b575;
+        --star: #eac277;
+        color-scheme: dark;
+      }
+      :root[data-theme='light'] {
+        --bg: #fff;
+        --bg2: #f2f3f5;
+        --fg: #212326;
+        --dim: #666b72;
+        --line: #e2e4e7;
+        --line-2: #cfd2d8;
+        --accent: #275dab;
+        --strip: #e9eaed;
+        --button: #e5e7eb;
+        --hover: #dcdfe4;
+        --muted: #4c5058;
+        --warning: #a74c00;
+        --star: #996100;
+        color-scheme: light;
       }
       * {
         box-sizing: border-box;
@@ -30,13 +50,21 @@
       body {
         height: var(--h);
         display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      #navigation,
+      #strip {
+        height: 44px;
+        display: flex;
         align-items: center;
         gap: 5px;
         padding: 0 9px;
-        background: linear-gradient(180deg, #182032, var(--bg));
+        background: var(--bg);
         border-bottom: 1px solid var(--line);
         font:
-          13px -apple-system,
+          13px system-ui,
+          -apple-system,
           BlinkMacSystemFont,
           'PingFang SC',
           sans-serif;
@@ -62,13 +90,14 @@
           color 0.13s;
       }
       button:hover:not(:disabled) {
-        background: #222a3d;
+        background: var(--hover);
       }
       button:active:not(:disabled) {
-        background: #2a3350;
+        background: var(--button);
       }
       button:disabled {
-        color: #39415a;
+        color: var(--dim);
+        opacity: 0.5;
         cursor: default;
       }
       /* 地址栏。聚焦时描边 + 外发光，和主界面 input 一致的反馈语言。 */
@@ -78,21 +107,21 @@
         height: 30px;
         padding: 0 13px;
         border: 1px solid var(--line);
-        border-radius: 15px;
+        border-radius: 7px;
         background: var(--bg2);
         color: var(--fg);
-        font-size: 12.5px;
+        font: inherit;
         outline: none;
         transition:
           border-color 0.15s,
           box-shadow 0.15s;
       }
       #url::placeholder {
-        color: #4d5670;
+        color: var(--dim);
       }
       #url:focus {
         border-color: var(--accent);
-        box-shadow: 0 0 0 3px rgba(91, 156, 255, 0.15);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
       }
       /* 身份徽章：左侧一个色点 + 名称。
          色点颜色由主进程推来的 identityColor 决定，和主界面列表里
@@ -104,9 +133,9 @@
         align-items: center;
         gap: 6px;
         max-width: 170px;
-        padding: 4px 11px 4px 9px;
-        border-radius: 15px;
-        background: #1b2233;
+        padding: 5px 10px;
+        border-radius: 7px;
+        background: var(--button);
         border: 1px solid var(--line-2);
         font-size: 11.5px;
         color: var(--dim);
@@ -137,7 +166,7 @@
         bottom: 0;
         height: 2px;
         width: 0;
-        background: linear-gradient(90deg, var(--accent), #a78bfa);
+        background: var(--accent);
         opacity: 0;
         transition:
           width 0.25s ease-out,
@@ -157,15 +186,310 @@
           width 0.18s,
           opacity 0.35s 0.12s;
       }
+      #strip {
+        height: 36px;
+        background: var(--strip);
+        border: 0;
+        padding: 4px 9px 0;
+      }
+      #tabs {
+        display: flex;
+        gap: 2px;
+        min-width: 0;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .tab {
+        display: flex;
+        align-items: center;
+        flex: 0 1 clamp(146px, 17vw, 214px);
+        transition: background 0.14s;
+        min-width: 94px;
+        max-width: 214px;
+        border-radius: 8px 8px 0 0;
+        color: var(--muted);
+      }
+      .tab[aria-current='true'] {
+        color: var(--fg);
+        background: var(--bg);
+      }
+      .tab:not([aria-current='true']):hover {
+        background: var(--button);
+      }
+      .tab-name:hover:not(:disabled) {
+        background: none;
+      }
+      .tab[aria-current='true'] .tab-name {
+        font-weight: 600;
+      }
+      .tab-name {
+        display: block;
+        text-align: left;
+        text-overflow: ellipsis;
+        overflow: hidden;
+        white-space: nowrap;
+        font-size: 12px;
+        padding: 0 9px;
+        height: 32px;
+        flex: 1;
+        min-width: 0;
+        color: inherit;
+      }
+      .close {
+        width: 20px;
+        height: 20px;
+        margin-right: 4px;
+        color: var(--muted);
+      }
+      #agent {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--accent);
+      }
+      #agent[hidden],
+      #agent button[hidden],
+      #favorites[hidden] {
+        display: none;
+      }
+      #agentLabel {
+        max-width: 22vw;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #agent button,
+      #favorites {
+        width: auto;
+        font-size: 12px;
+        padding: 0 8px;
+        background: var(--button);
+        height: 24px;
+        border-radius: 6px;
+      }
+      #agent button:hover {
+        background: var(--hover);
+      }
+      #favorites {
+        max-width: 90px;
+        border: none;
+        color: var(--fg);
+        cursor: pointer;
+      }
+      #favorite[aria-pressed='true'] svg {
+        color: var(--star);
+        fill: currentColor;
+      }
+      @media (max-width: 680px) {
+        #agentLabel {
+          max-width: 85px;
+        }
+        #badge {
+          max-width: 98px;
+        }
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+      }
+      #switcher {
+        position: relative;
+        flex: none;
+        border-radius: 6px;
+        font-size: 12px;
+        padding: 5px 20px 5px 7px;
+        font-variant-numeric: tabular-nums;
+        color: var(--muted);
+        background: var(--button);
+      }
+      #switcher::after {
+        content: '';
+        position: absolute;
+        right: 8px;
+        top: 8px;
+        width: 5px;
+        height: 5px;
+        border-right: 1.5px solid;
+        border-bottom: 1.5px solid;
+        transform: rotate(45deg);
+        pointer-events: none;
+      }
+      #switcher:hover {
+        background: var(--hover);
+      }
+      #switcher:focus-within {
+        outline: 2px solid var(--accent);
+      }
+      #tabList {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        cursor: pointer;
+        opacity: 0;
+      }
+      .tab[data-loading='true'] .tab-name::before {
+        display: inline-block;
+        content: '';
+        width: 9px;
+        height: 9px;
+        border: 1.5px solid var(--line-2);
+        border-top-color: var(--accent);
+        vertical-align: middle;
+        border-radius: 50%;
+        margin-right: 6px;
+        animation: spin 0.85s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      #agent {
+        flex: none;
+      }
+      #agent[data-state='waiting_user'],
+      #retry {
+        color: var(--warning);
+      }
+      #retry {
+        width: auto;
+        padding: 0 8px;
+        font-size: 12px;
+        background: var(--button);
+      }
+      #retry[hidden],
+      #reopen[hidden] {
+        display: none;
+      }
+      #agent #resume,
+      #agent[data-state='waiting_user'] #takeover {
+        color: var(--bg);
+        background: var(--accent);
+        font-weight: 600;
+      }
+      #clock {
+        font-variant-numeric: tabular-nums;
+      }
+      #agent #resume:hover,
+      #agent[data-state='waiting_user'] #takeover:hover {
+        filter: brightness(1.1);
+      }
+      #home,
+      #back,
+      #fwd,
+      #reload,
+      #reopen {
+        display: grid;
+      }
+      button svg {
+        width: 16px;
+        height: 16px;
+        stroke: currentColor;
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-width: 1.8;
+      }
+      #reload .stop-icon,
+      #reload[data-loading='true'] .refresh-icon {
+        display: none;
+      }
+      #reload[data-loading='true'] .stop-icon {
+        display: block;
+      }
+      @media (max-width: 760px) {
+        #clock,
+        #home,
+        #favorites {
+          display: none;
+        }
+        #agentLabel {
+          max-width: 80px;
+        }
+        #badge {
+          max-width: 74px;
+        }
+      }
+      @media (max-width: 630px) {
+        #navigation,
+        #strip {
+          gap: 2px;
+          padding-inline: 5px;
+        }
+        #agentLabel {
+          max-width: 62px;
+        }
+        #agent {
+          gap: 2px;
+        }
+        #agent button {
+          padding-inline: 5px;
+        }
+        #retry {
+          max-width: 84px;
+          font-size: 11px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
     </style>
   </head>
   <body>
-    <button id="back">‹</button>
-    <button id="fwd">›</button>
-    <button id="reload">⟳</button>
-    <button id="home">⌂</button>
-    <input id="url" spellcheck="false" />
-    <span id="badge" class="hidden"><i id="dot"></i><span id="who"></span></span>
+    <div id="strip">
+      <div id="tabs"></div>
+      <button id="new">
+        <svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16" /></svg>
+      </button>
+      <div id="switcher" hidden>
+        <span id="tabCount" aria-hidden="true"></span
+        ><select id="tabList"></select>
+      </div>
+      <button id="reopen" hidden>
+        <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 3 8M3 5v6h6M12 7v5l4 2" /></svg>
+      </button>
+      <div id="agent" hidden>
+        <span id="agentLabel"></span>
+        <span id="clock"></span>
+        <button id="pause"></button>
+        <button id="takeover"></button>
+        <button id="resume"></button>
+      </div>
+    </div>
+    <div id="navigation">
+      <button id="back">
+        <svg viewBox="0 0 24 24"><path d="M19 12H4m7-7-7 7 7 7" /></svg>
+      </button>
+      <button id="fwd">
+        <svg viewBox="0 0 24 24"><path d="M5 12h15m-7-7 7 7-7 7" /></svg>
+      </button>
+      <button id="reload">
+        <svg viewBox="0 0 24 24">
+          <path class="refresh-icon" d="M21 11a9 9 0 1 0-2 7M21 5v6h-6" />
+          <path class="stop-icon" d="M5 5l14 14M19 5 5 19" />
+        </svg>
+      </button>
+      <button id="home">
+        <svg viewBox="0 0 24 24"><path d="M3 10l9-7 9 7v11h-7v-7h-4v7H3z" /></svg>
+      </button>
+      <button hidden id="retry" aria-live="polite"></button>
+      <input id="url" spellcheck="false" />
+      <button id="favorite">
+        <svg viewBox="0 0 24 24">
+          <path d="m12 2 3.1 6.3 7 1-5.1 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5.1-5 7-1z" />
+        </svg>
+      </button>
+      <select id="favorites" hidden></select>
+      <span id="badge" class="hidden"><i id="dot"></i><span id="who"></span></span>
+    </div>
     <div id="bar"></div>
 
     <script>
@@ -177,6 +501,22 @@
       // 语言由主进程随 state 一起推来（顶栏读不到主界面的 localStorage）。
       const I18N = {
         en: {
+          tabs: 'Switch tabs',
+          asleep: 'Sleeping',
+          add: 'New tab',
+          reopen: 'Reopen closed tab',
+          retry: 'Load failed · Retry',
+          close: 'Close tab',
+          save: 'Add favorite',
+          remove: 'Remove favorite',
+          favorites: 'Favorites',
+          takeover: 'Take over',
+          pause: 'Pause',
+          resume: 'Resume',
+          running: 'Running',
+          waiting_user: 'Waiting for you',
+          paused: 'Paused',
+          manual: 'Manual',
           back: 'Back',
           fwd: 'Forward',
           reload: 'Reload',
@@ -185,6 +525,22 @@
           url: 'Enter a URL or search'
         },
         zh: {
+          tabs: '切换标签页',
+          asleep: '已休眠',
+          add: '新建标签页',
+          reopen: '重新打开已关闭的标签页',
+          retry: '加载失败 · 重试',
+          close: '关闭标签页',
+          save: '收藏此页',
+          remove: '取消收藏',
+          favorites: '收藏夹',
+          takeover: '接管',
+          pause: '暂停',
+          resume: '归还控制',
+          running: '执行中',
+          waiting_user: '等待人工操作',
+          paused: '已暂停',
+          manual: '手动控制',
           back: '后退',
           fwd: '前进',
           reload: '刷新',
@@ -199,6 +555,17 @@
       function applyLang(lang) {
         T = I18N[lang] || I18N.en
         document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'
+        const mod = navigator.platform.includes('Mac') ? '⌘' : 'Ctrl+'
+        $('new').title = T.add + ' (' + mod + 'T)'
+        $('reopen').title = T.reopen + ' (' + mod + 'Shift+T)'
+        $('url').setAttribute('aria-label', T.url)
+        $('url').title = T.url + ' (' + mod + 'L)'
+        for (const id of ['back', 'fwd', 'home', 'reopen', 'new'])
+          $(id).setAttribute('aria-label', id === 'new' ? T.add : T[id])
+        $('favorites').title = T.favorites
+        $('tabList').title = T.tabs + ' (Ctrl+Tab)'
+        $('tabList').setAttribute('aria-label', T.tabs)
+        for (const action of ['takeover', 'pause', 'resume']) $(action).textContent = T[action]
         $('back').title = T.back
         $('fwd').title = T.fwd
         $('home').title = T.home
@@ -206,6 +573,23 @@
       }
       applyLang('en')
 
+      nav.onAddress(() => {
+        $('url').focus()
+        $('url').select()
+      })
+      $('reopen').onclick = () => nav.tab('reopen_tab')
+      $('retry').onclick = () => nav.reload()
+      $('tabs').addEventListener(
+        'wheel',
+        (e) => {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            e.preventDefault()
+            $('tabs').scrollLeft += e.deltaY
+          }
+        },
+        { passive: false }
+      )
+      let currentUrl = ''
       let editing = false
       $('url').addEventListener('focus', () => {
         editing = true
@@ -213,6 +597,7 @@
       })
       $('url').addEventListener('blur', () => {
         editing = false
+        $('url').value = currentUrl
       })
 
       $('back').onclick = () => nav.back()
@@ -221,8 +606,10 @@
       $('reload').onclick = () => nav.reload()
 
       $('url').addEventListener('keydown', (e) => {
+        if (e.isComposing) return
         if (e.key === 'Enter') {
-          nav.navigate($('url').value.trim())
+          const value = $('url').value.trim()
+          if (value) nav.navigate(value)
           $('url').blur()
         } else if (e.key === 'Escape') {
           $('url').blur()
@@ -230,16 +617,137 @@
         }
       })
 
+      $('tabList').onchange = () => nav.tab('activate_tab', $('tabList').value)
+      $('new').onclick = () => nav.tab('create_tab')
+      $('favorite').onclick = () => nav.favorite()
+      $('favorites').onchange = () => {
+        if ($('favorites').value) nav.navigate($('favorites').value)
+        $('favorites').selectedIndex = 0
+      }
+      for (const action of ['takeover', 'pause', 'resume'])
+        $(action).onclick = () => nav.control(action)
+
+      let startedAt
+      function clock() {
+        const elapsed = Math.max(0, Math.floor((Date.now() - startedAt) / 1000))
+        $('clock').textContent = startedAt
+          ? Math.floor(elapsed / 60) + ':' + String(elapsed % 60).padStart(2, '0')
+          : ''
+      }
+      setInterval(clock, 1000)
+      function showAgent(agent) {
+        $('agent').hidden = !agent
+        startedAt = agent?.startedAt
+        if (!agent) return
+        $('agent').dataset.state = agent.status
+        clock()
+        const label = [agent.clientName, T[agent.status] || agent.status, agent.action]
+          .filter(Boolean)
+          .join(' · ')
+        $('agentLabel').textContent = label
+        $('agentLabel').title = label
+        $('pause').hidden = agent.status !== 'running'
+        $('takeover').hidden = agent.status === 'manual'
+        $('resume').hidden = agent.status === 'running'
+      }
+
+      let previousTabs, previousFavorites
+      new ResizeObserver(() => {
+        $('tabs')
+          .querySelector('.tab[aria-current=true]')
+          ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }).observe($('tabs'))
+      function showTabs(s) {
+        const key = JSON.stringify([s.lang, s.tabs])
+        if (previousTabs === key) return
+        previousTabs = key
+        const tabs = $('tabs')
+        const last = tabs.querySelector('.tab[aria-current=true]')?.dataset.id
+        const existing = new Map(Array.from(tabs.children, (item) => [item.dataset.id, item]))
+        const list = $('tabList')
+        $('switcher').hidden = s.tabs.length < 2
+        $('tabCount').textContent = s.tabs.length
+        let position = 0
+        for (const tab of s.tabs) {
+          const item = existing.get(tab.tabId) || document.createElement('div')
+          existing.delete(tab.tabId)
+          item.dataset.loading = String(tab.loading)
+          item.onauxclick = (e) => {
+            if (e.button === 1 && s.tabs.length > 1) nav.tab('close_tab', tab.tabId)
+          }
+          item.className = 'tab'
+          item.dataset.id = tab.tabId
+          item.setAttribute('aria-current', String(tab.active))
+          const btn = item.querySelector('.tab-name') || document.createElement('button')
+          btn.className = 'tab-name'
+          const title = (tab.suspended ? T.asleep + ' · ' : '') + (tab.title || tab.url || T.add)
+          const option = list.options[position] || list.appendChild(new Option())
+          if (option.value !== tab.tabId) option.value = tab.tabId
+          if (option.text !== title) option.text = title
+          if (tab.active) list.selectedIndex = position
+          btn.textContent = title
+          btn.title = [tab.title, tab.url].filter(Boolean).join('\n')
+          btn.setAttribute('aria-current', String(tab.active))
+          btn.onclick = () => nav.tab('activate_tab', tab.tabId)
+          if (!btn.parentNode) item.append(btn)
+          if (s.tabs.length > 1) {
+            const close = item.querySelector('.close') || document.createElement('button')
+            close.textContent = '×'
+            close.className = 'close'
+            close.title = T.close
+            close.setAttribute('aria-label', T.close + ' · ' + title)
+            close.onclick = () => nav.tab('close_tab', tab.tabId)
+            if (!close.parentNode) item.append(close)
+          } else item.querySelector('.close')?.remove()
+          if (tabs.children[position] !== item)
+            tabs.insertBefore(item, tabs.children[position] ?? null)
+          position++
+        }
+        list.length = s.tabs.length
+        existing.forEach((el) => el.remove())
+        const active = tabs.querySelector('.tab[aria-current=true]')
+        if (last !== active?.dataset.id) {
+          $('url').blur()
+          $('url').value = s.url ?? ''
+          active?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }
+      }
+      function showFavorites(s) {
+        const saved = s.favorites.includes(s.url)
+        $('favorite').setAttribute('aria-pressed', String(saved))
+        $('favorite').setAttribute('aria-label', saved ? T.remove : T.save)
+        $('favorite').title = saved ? T.remove : T.save
+        $('favorite').disabled = !/^https?:/i.test(s.url || '')
+        const key = JSON.stringify([s.lang, s.favorites])
+        if (previousFavorites === key) return
+        previousFavorites = key
+        const favorites = $('favorites')
+        favorites.hidden = !s.favorites.length
+        favorites.replaceChildren(
+          new Option(T.favorites, ''),
+          ...s.favorites.map((url) => new Option(url, url))
+        )
+      }
       let wasLoading = false
 
       // 主进程推送当前状态；地址栏正在编辑时不覆盖用户输入
       nav.onState((s) => {
-        if (!editing) $('url').value = s.url ?? ''
+        currentUrl = s.url ?? ''
+        if (!editing) $('url').value = currentUrl
         $('back').disabled = !s.canGoBack
         $('fwd').disabled = !s.canGoForward
         if (s.lang && I18N[s.lang] && I18N[s.lang] !== T) applyLang(s.lang)
 
-        $('reload').textContent = s.loading ? '✕' : '⟳'
+        showFavorites(s)
+        showAgent(s.agent)
+        $('reopen').hidden = !s.canReopen
+        showTabs(s)
+        document.documentElement.dataset.theme = s.theme
+        $('reload').dataset.loading = String(s.loading)
+        $('reload').setAttribute('aria-label', s.loading ? T.stop : T.reload)
+        $('retry').hidden = !s.failure
+        $('retry').textContent = T.retry
+        $('retry').title = s.failure?.code || ''
         $('reload').title = s.loading ? T.stop : T.reload
 
         // 身份名用 textContent 而不是 innerHTML：
@@ -248,7 +756,7 @@
         if (s.identityName) {
           $('who').textContent = s.identityName
           $('badge').classList.remove('hidden')
-          $('badge').title = s.partition ?? ''
+          $('badge').title = [s.identityName, s.partition].filter(Boolean).join('\n')
           if (s.identityColor) $('dot').style.background = s.identityColor
         } else {
           $('badge').classList.add('hidden')

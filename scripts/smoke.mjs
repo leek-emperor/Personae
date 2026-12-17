@@ -1,0 +1,98 @@
+// Run after npm run build on a desktop. Only temporary profiles and loopback pages.
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { spawn, execFileSync } from 'node:child_process'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { setTimeout as sleep } from 'node:timers/promises'
+import assert from 'node:assert/strict'
+import { createClient } from '../packages/personae-mcp/client.mjs'
+import electron from 'electron'
+const home = mkdtempSync(join(tmpdir(), 'personae-check-'))
+const site = createServer((_, res) => {
+  res.setHeader('content-type', 'text/html')
+  res.end(
+    '<title>Demo</title><button onclick="confirm(1)">Ask</button><input aria-label="Search"><button onclick="this.textContent=123">Save</button><div id="note">ok</div><iframe srcdoc="<button>Child</button>"></iframe>' +
+      Array.from({ length: 100 }, (_, i) => '<button>Action ' + i + '</button>').join('')
+  )
+}).listen(0, '127.0.0.1')
+await once(site, 'listening')
+const homeUrl = 'http://127.0.0.1:' + site.address().port + '/'
+writeFileSync(
+  join(home, 'identities.json'),
+  JSON.stringify(['a', 'b'].map((id) => ({ id, name: id, homeUrl, createdAt: Date.now() })))
+)
+const bridge = join(home, 'agent-bridge.json')
+process.env.PERSONAE_BRIDGE_FILE = bridge
+const app = spawn(electron, [...process.argv.slice(2), '--user-data-dir=' + home, '.'], {
+  stdio: 'inherit',
+  env: { ...process.env, NO_PROXY: 'localhost,127.0.0.1', no_proxy: 'localhost,127.0.0.1' }
+})
+try {
+  for (let i = 0; i < 150 && !existsSync(bridge); i++) await sleep(100)
+  const info = JSON.parse(readFileSync(bridge))
+  assert.equal((await fetch(info.bridgeUrl + '/info')).status, 403)
+  const cli = execFileSync(
+    process.execPath,
+    ['packages/personae-mcp/cli.mjs', 'identity', 'list'],
+    { encoding: 'utf8' }
+  )
+  assert.ok(cli.includes('isOpen'))
+  const request = {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'list_identities', arguments: {} }
+  }
+  const rpc = JSON.parse(
+    execFileSync(process.execPath, ['scripts/mcp-server.mjs'], {
+      encoding: 'utf8',
+      input: JSON.stringify(request) + '\n'
+    })
+  )
+  assert.equal(JSON.parse(rpc.result.content[0].text).length, 2)
+  const agent = createClient(),
+    other = createClient()
+  const call = (name, args = {}) => agent.call(name, { identity: 'a', ...args })
+  await Promise.all([call('open_identity'), other.call('open_identity', { identity: 'b' })])
+  await assert.rejects(other.call('snapshot', { identity: 'a' }), /SESSION_BUSY/)
+  await call('wait_for', { selector: '#note' })
+  await assert.rejects(call('eval_js', { expression: '1' }), /RAW_PERMISSION/)
+  const snap = await call('snapshot')
+  const ref = snap.elements.find((e) => e.name === 'Save').ref
+  const before = { snapshotId: snap.snapshotId, ref }
+  await call('fill', { label: 'Search', text: 'a' })
+  await call('click', before)
+  await assert.rejects(call('click', before), /STALE_SNAPSHOT/)
+  const diff = await call('snapshot', { since: snap.snapshotId })
+  assert.equal(diff.changed.length, 1)
+  const sub = await call('frame_snapshot', { frame: 'iframe' })
+  assert.equal(sub.elements[0].name, 'Child')
+  const batch = Array.from({ length: 100 }, () => ({ name: 'get_text', args: { ref: '#note' } }))
+  const start = performance.now()
+  for (const step of batch) assert.equal(await call(step.name, step.args), 'ok')
+  const middle = performance.now()
+  const r = await call('act', { commands: batch })
+  assert.equal(r.results.filter((x) => x === 'ok').length, 100)
+  console.log(
+    'BENCH',
+    JSON.stringify({
+      serialMs: Math.round(middle - start),
+      batchMs: Math.round(performance.now() - middle),
+      snapshotBytes: Buffer.byteLength(JSON.stringify(snap)),
+      diffBytes: Buffer.byteLength(JSON.stringify(diff))
+    })
+  )
+  assert.equal((await call('click', { text: 'Ask' })).interrupted, true)
+  assert.equal((await call('get_dialog')).type, 'confirm')
+  await call('handle_dialog', { accept: false })
+  await call('release_session')
+  await other.call('acquire_session', { identity: 'a' })
+  console.log('PASS')
+} finally {
+  app.kill()
+  await Promise.race([once(app, 'exit'), sleep(2000)])
+  site.close()
+  rmSync(home, { recursive: true, force: true })
+}

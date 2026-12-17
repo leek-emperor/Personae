@@ -1,566 +1,377 @@
-import { useCallback, useEffect, useState } from 'react'
-import type {
-  AgentInfo,
-  CdpTarget,
-  IdentityState,
-  InstallResult,
-  McpSetupInfo
-} from '../../preload/types'
-import { buildAgentPrompt } from './agent-prompt'
-import { identityColor } from '../../shared/colors'
+import { Appearance } from './Appearance'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { AgentInfo, IdentityState, McpSetupInfo } from '../../preload/types'
 import { DICTS, detectLang, saveLang, type Lang } from './i18n'
-import { ProxyPanel } from './ProxyPanel'
-
-/**
- * 从 URL 取 host 用于展示。
- * 必须容错：currentUrl 可能是 about:blank、data: 或加载中途的残缺值，
- * 直接 new URL() 抛异常会让整个渲染树崩掉。
- */
-function hostOf(url: string): string | null {
-  try {
-    const h = new URL(url).host
-    return h || null
-  } catch {
-    return null
-  }
-}
+import { Workspace } from './Workspace'
+import { Activity } from './Activity'
+import { useDashboard } from './useDashboard'
+import { QuickOpen } from './QuickOpen'
+import { modKey, panes, type Pane } from './navigation'
+import { Icon, Mark } from './ShellIcons'
+import { Connections } from './Connections'
+import './assets/workspace.css'
+import './assets/shell.css'
 
 function App(): React.JSX.Element {
-  const [identities, setIdentities] = useState<IdentityState[]>([])
+  const [identities, setIdentities] = useState<IdentityState[] | null>(null)
   const [info, setInfo] = useState<AgentInfo | null>(null)
   const [mcp, setMcp] = useState<McpSetupInfo | null>(null)
-  const [installed, setInstalled] = useState<InstallResult | null>(null)
-  const [targets, setTargets] = useState<CdpTarget[] | null>(null)
-  const [name, setName] = useState('')
-  const [homeUrl, setHomeUrl] = useState('https://www.baidu.com')
-  const [busy, setBusy] = useState<string | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  const [copied, setCopied] = useState<string | null>(null)
+  const [view, setView] = useState<Pane>('workspace')
+  const [quick, setQuick] = useState(false)
   const [lang, setLang] = useState<Lang>(detectLang)
-  const [popupBlocker, setPopupBlocker] = useState(true)
-  /** 最近一次被拦截的弹窗提示（几秒后自动消失） */
-  const [blockedToast, setBlockedToast] = useState<string | null>(null)
-
-  const t = DICTS[lang]
-
-  /**
-   * 语言状态要同时反映到 <html lang> —— 它影响拼写检查、字体回退，
-   * 以及屏幕阅读器用哪种语言朗读。
-   * 顶栏是独立文档（chrome.html），走主进程转发，见 setLanguage。
-   */
-  const switchLang = useCallback((next: Lang) => {
-    setLang(next)
-    saveLang(next)
-    document.documentElement.lang = next === 'zh' ? 'zh-CN' : 'en'
-    void window.api.app.setLanguage(next)
-  }, [])
-
-  useEffect(() => {
-    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'
-    void window.api.app.setLanguage(lang)
-  }, [lang])
-
-  const refresh = useCallback(async () => {
-    try {
-      const [list, i, m] = await Promise.all([
-        window.api.identity.list(),
-        window.api.agent.info(),
-        window.api.mcp.info()
-      ])
-      setIdentities(list)
-      setInfo(i)
-      setMcp(m)
-    } catch (e) {
-      setErr(String(e))
-    }
-  }, [])
-
-  useEffect(() => {
-    // refresh 是 async，所有 setState 都发生在 await 之后（微任务里），
-    // 并非同步级联渲染；这里的规则告警是对 async 调用的误判。
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void refresh()
-    return window.api.identity.onChanged(() => void refresh())
-  }, [refresh])
-
-  // 弹窗拦截：读初始开关值 + 订阅「被拦截」提示。
-  useEffect(() => {
-    void window.api.app.getPopupBlocker().then((v) => setPopupBlocker(v))
-    return window.api.app.onPopupBlocked((url) => {
-      let host = url
-      try {
-        host = new URL(url).host || url
-      } catch {
-        /* 保底用原始串 */
-      }
-      setBlockedToast(t.popupBlocked(host))
-      setTimeout(() => setBlockedToast(null), 4000)
+  const [popup, setPopup] = useState<boolean | null>(null)
+  const [blocked, setBlocked] = useState('')
+  const [error, setError] = useState('')
+  const { dashboard, refreshDashboard, dashboardError } = useDashboard()
+  const request = useRef(0)
+  const t = DICTS[lang],
+    zh = lang === 'zh'
+  const names = {
+    workspace: zh ? '工作台' : 'Workspace',
+    activity: zh ? '操作记录' : 'Activity',
+    connect: zh ? '连接与配置' : 'Connections'
+  }
+  const jump = useCallback((next: Pane, id?: string) => {
+    setView(next)
+    requestAnimationFrame(() => {
+      if (id) window.dispatchEvent(new CustomEvent('personae:reveal', { detail: id }))
+      else document.getElementById('pane-title')?.focus({ preventScroll: true })
     })
-  }, [t])
+  }, [])
 
-  const togglePopupBlocker = async (): Promise<void> => {
-    const next = !popupBlocker
-    setPopupBlocker(next)
+  useEffect(() => {
+    document.documentElement.lang = zh ? 'zh-CN' : 'en'
+    void window.api.app.setLanguage(lang).catch((e) => setError(String(e)))
+  }, [lang, zh])
+
+  const list = useCallback(async () => {
+    const seq = ++request.current
     try {
-      const applied = await window.api.app.setPopupBlocker(next)
-      setPopupBlocker(applied)
+      const next = await window.api.identity.list()
+      if (seq === request.current) setIdentities(next)
     } catch (e) {
-      setErr(String(e))
-      setPopupBlocker(!next)
+      setError(String(e))
+    }
+  }, [])
+  const refresh = useCallback(async () => {
+    await Promise.all([list(), refreshDashboard()])
+  }, [list, refreshDashboard])
+  const inspect = useCallback(async () => {
+    try {
+      const [agent, setup, blocker] = await Promise.all([
+        window.api.agent.info(),
+        window.api.mcp.info(),
+        window.api.app.getPopupBlocker()
+      ])
+      setInfo(agent)
+      setMcp(setup)
+      setPopup(blocker)
+    } catch (e) {
+      setError(String(e))
+    }
+  }, [])
+  useEffect(() => {
+    // Collapse bursts of navigation events into one snapshot per paint. MCP
+    // configuration and bridge discovery are independent of page changes.
+    let frame = 0
+    const schedule = (): void => {
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0
+          void list()
+        })
+    }
+    schedule()
+    const start = setTimeout(() => void inspect(), 0)
+    const unsubscribe = window.api.identity.onChanged(schedule)
+    let timer: ReturnType<typeof setTimeout>
+    const unsubscribePopup = window.api.app.onPopupBlocked((url) => {
+      try {
+        setBlocked(new URL(url).host)
+      } catch {
+        return
+      }
+      clearTimeout(timer)
+      timer = setTimeout(() => setBlocked(''), 4000)
+    })
+    return () => {
+      unsubscribe()
+      unsubscribePopup()
+      cancelAnimationFrame(frame)
+      clearTimeout(start)
+      clearTimeout(timer)
+    }
+  }, [list, inspect])
+  useEffect(() => {
+    if (info && !info.bridgePort) {
+      const retry = setTimeout(() => void inspect(), 3000)
+      return () => clearTimeout(retry)
+    }
+    return undefined
+  }, [info, inspect])
+  useEffect(() => {
+    function keydown(e: KeyboardEvent): void {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.altKey ||
+        e.shiftKey ||
+        !(e.ctrlKey || e.metaKey) ||
+        document.querySelector('dialog[open],[aria-modal=true]')
+      )
+        return
+      if (e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setQuick(true)
+      }
+      if (/^[123]$/.test(e.key)) {
+        e.preventDefault()
+        jump(panes[Number(e.key) - 1])
+      }
+    }
+    window.addEventListener('keydown', keydown)
+    return () => window.removeEventListener('keydown', keydown)
+  }, [jump])
+  async function togglePopup(): Promise<void> {
+    const before = popup
+    setPopup(null)
+    try {
+      setPopup(await window.api.app.setPopupBlocker(!before))
+    } catch (e) {
+      setError(String(e))
+      setPopup(before)
     }
   }
-
-  /** 复制 + 2 秒后自动消失的反馈。key 用来区分是哪个按钮被点了。 */
-  const copy = async (key: string, text: string): Promise<void> => {
-    await navigator.clipboard.writeText(text)
-    setCopied(key)
-    setTimeout(() => setCopied((c) => (c === key ? null : c)), 2000)
-  }
-
-  const add = async (): Promise<void> => {
-    setErr(null)
-    try {
-      await window.api.identity.add(name, homeUrl)
-      setName('')
-    } catch (e) {
-      setErr(String(e))
-    }
-  }
-
-  const act = async (id: string, fn: () => Promise<unknown>): Promise<void> => {
-    setBusy(id)
-    setErr(null)
-    try {
-      await fn()
-    } catch (e) {
-      setErr(String(e))
-    } finally {
-      setBusy(null)
-      void refresh()
-    }
-  }
-
-  const loadTargets = async (): Promise<void> => {
-    const r = await window.api.agent.targets()
-    if (r.error) setErr(r.error)
-    setTargets(r.targets ?? null)
-  }
-
-  const installCodex = async (): Promise<void> => {
-    setBusy('mcp')
-    setErr(null)
-    try {
-      const r = await window.api.mcp.installCodex()
-      setInstalled(r)
-      if (!r.ok) setErr(r.error ?? t.writeFailed)
-      await refresh()
-    } catch (e) {
-      setErr(String(e))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const bin = info?.agentBrowserPath ?? 'agent-browser'
-  const port = info?.cdpPort ?? null
-  const ready = port !== null
-  const openCount = identities.filter((i) => i.isOpen).length
-  const prompt = mcp ? buildAgentPrompt(mcp, identities, lang) : ''
-
+  const sessions = dashboard?.sessions ?? []
+  const waiting = sessions.filter((s) => s.status === 'waiting_user').length
+  const open = identities?.filter((i) => i.isOpen).length ?? 0
+  const index = new Map(identities?.map((i) => [i.id, i.name]))
+  const ready = !!info?.bridgePort
   return (
-    <div className="wrap">
-      <header className="masthead">
-        {/* logo 的三张阶梯卡片，用 CSS 复刻 */}
-        <div className="brand-mark" aria-hidden="true">
-          <i />
-          <i />
-          <i />
+    <div className="shell">
+      <aside className="rail">
+        <div className="wordmark">
+          <Mark />
+          <strong>Personae</strong>
         </div>
-        <div>
-          <h1>
-            Personae <em>{t.tagline}</em>
-          </h1>
-          <p className="sub">
-            {t.intro1}
-            <code>persist:</code>
-            {t.intro2}
-          </p>
-        </div>
-
-        {/* 语言切换放在头部右上：它是全局设置，不属于任何一个功能区 */}
-        <div className="langswitch" role="group" aria-label={t.langLabel}>
-          <button
-            className={lang === 'en' ? 'on' : ''}
-            onClick={() => switchLang('en')}
-            aria-pressed={lang === 'en'}
-          >
-            EN
-          </button>
-          <button
-            className={lang === 'zh' ? 'on' : ''}
-            onClick={() => switchLang('zh')}
-            aria-pressed={lang === 'zh'}
-          >
-            中
-          </button>
-        </div>
-      </header>
-
-      {/* 顶部状态条：一眼确认系统是否就绪，不必展开任何面板 */}
-      <div className="statusbar">
-        <div className="stat">
-          <b>{t.statusLabel}</b>
-          <span>
-            <i className={`pulse ${ready ? '' : 'off'}`} />
-            {ready ? t.ready : t.notReady}
-          </span>
-        </div>
-        <div className="stat">
-          <b>{t.cdpPort}</b>
-          <span>{port ?? '—'}</span>
-        </div>
-        <div className="stat">
-          <b>{t.identitiesLabel}</b>
-          <span>{t.identityCount(identities.length, openCount)}</span>
-        </div>
-        <div className="stat">
-          <b>{t.agentAccess}</b>
-          <span>{mcp?.codexInstalled ? t.codexConfigured : t.notConfigured}</span>
-        </div>
-        <div className="stat">
-          <b>{t.popupBlocker}</b>
-          <span>
+        <button
+          className="launch"
+          onClick={() => setQuick(true)}
+          title={zh ? '快速定位' : 'Quick find'}
+        >
+          <Icon name="search" />
+          <span>{zh ? '快速定位' : 'Quick find'}</span>
+          <kbd>{modKey}K</kbd>
+        </button>
+        <nav aria-label={zh ? '主导航' : 'Navigation'}>
+          {panes.map((key, i) => (
             <button
-              className={`toggle ${popupBlocker ? 'on' : ''}`}
-              role="switch"
-              aria-checked={popupBlocker}
-              title={t.popupBlockerHint}
-              onClick={() => void togglePopupBlocker()}
+              className="quiet"
+              key={key}
+              title={names[key] + ' · ' + modKey + (i + 1)}
+              aria-label={names[key]}
+              aria-current={view === key ? 'page' : undefined}
+              onClick={() => jump(key)}
             >
-              <i />
-              {popupBlocker ? t.popupBlockerOn : t.popupBlockerOff}
+              <Icon name={key} size={18} />
+              <span>{names[key]}</span>
+              {key === 'workspace' && waiting > 0 && <b className="attention">{waiting}</b>}
             </button>
-          </span>
-        </div>
-      </div>
-
-      {blockedToast && <div className="toast">{blockedToast}</div>}
-
-      {err && <div className="err">{err}</div>}
-
-      {/* ── 身份 ───────────────────────────────────────────── */}
-      <section className="card">
-        <h2>
-          {t.browserIdentities}
-          <span className="count">{identities.length}</span>
-        </h2>
-
-        <div className="row" style={{ marginBottom: identities.length ? 14 : 0 }}>
-          <input
-            placeholder={t.namePlaceholder}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && void add()}
-          />
-          <input
-            placeholder={t.homeUrlPlaceholder}
-            value={homeUrl}
-            onChange={(e) => setHomeUrl(e.target.value)}
-            style={{ flex: 1.3 }}
-          />
-          <button className="primary" onClick={() => void add()}>
-            {t.addIdentity}
+          ))}
+        </nav>
+        <section className="session-rail">
+          <h2>
+            {zh ? '控制会话' : 'Sessions'}
+            <span>{sessions.length}</span>
+          </h2>
+          {!sessions.length && (
+            <p>
+              {zh
+                ? 'Agent 接管身份后，可在这里查看进度。'
+                : 'When an agent takes control, its session appears here.'}
+            </p>
+          )}
+          {sessions.map((s) => (
+            <button
+              className="quiet"
+              key={s.identity}
+              title={index.get(s.identity)}
+              onClick={() => jump('workspace', s.identity)}
+            >
+              <i className={'signal ' + s.status} />
+              <span className="ellip">
+                {index.get(s.identity) ?? s.identity}
+                <small className="ellip">
+                  {
+                    {
+                      waiting_user: zh ? '等待接管' : 'Needs help',
+                      running: s.clientName,
+                      paused: zh ? '已暂停' : 'Paused',
+                      manual: zh ? '人工操作' : 'Manual'
+                    }[s.status]
+                  }
+                </small>
+              </span>
+            </button>
+          ))}
+        </section>
+        <footer>
+          <button
+            className="quiet"
+            role="switch"
+            aria-label={t.popupBlocker}
+            aria-checked={!!popup}
+            title={t.popupBlockerHint}
+            disabled={popup === null}
+            onClick={() => void togglePopup()}
+          >
+            <Icon name="shield" />
+            <span>{t.popupBlocker}</span>
+            <i className="block-switch" />
           </button>
-        </div>
-
-        {identities.length === 0 ? (
-          <div className="empty">
-            <b>{t.emptyTitle}</b>
-            {t.emptyHint}
+          <button
+            className="quiet bridge"
+            title={zh ? '查看连接状态' : 'Connection status'}
+            onClick={() => jump('connect')}
+          >
+            <i className={'signal ' + (!ready ? 'paused' : '')} />
+            <span>
+              {!info
+                ? t.loading
+                : ready
+                  ? zh
+                    ? '本地服务就绪'
+                    : 'Bridge ready'
+                  : zh
+                    ? '等待本地服务'
+                    : 'Connecting…'}
+            </span>
+          </button>
+        </footer>
+      </aside>
+      <main className="desk">
+        <header className="page-top">
+          <div>
+            <h1 id="pane-title" tabIndex={-1}>
+              {names[view]}
+            </h1>
+            <p>
+              {view === 'workspace'
+                ? zh
+                  ? `已打开 ${open} 个窗口 · ${sessions.length} 个控制会话`
+                  : `${open} open · ${sessions.length} session${sessions.length === 1 ? '' : 's'}`
+                : view === 'activity'
+                  ? zh
+                    ? '仅保留本次运行的最近 300 条操作，不含输入和页面内容。'
+                    : 'Up to 300 recent actions in memory. Inputs and page content stay out of this log.'
+                  : zh
+                    ? '连接 Codex 或 Claude Code，使用本机浏览器。'
+                    : 'Connect Codex or Claude Code to your local browser.'}
+            </p>
           </div>
-        ) : (
-          <div className="list">
-            {identities.map((it, idx) => {
-              const sessionName = `identity_${it.id}`
-              // 颜色取自共享色板，和该身份窗口顶栏的色点是同一个值 ——
-              // 用户切窗口时靠颜色就能认出自己在哪个身份里。
-              const color = identityColor(idx)
-              return (
-                <div
-                  key={it.id}
-                  className={`item ${it.isOpen ? 'open' : ''}`}
-                  style={{ '--idc': color } as React.CSSProperties}
-                >
-                  <div className="item-head">
-                    <div className="id-name">
-                      <span className={`dot ${it.isOpen ? 'on' : ''}`} />
-                      <strong>{it.name}</strong>
-                      <span className={`badge ${it.isOpen ? 'on' : ''}`}>
-                        {it.isOpen ? t.live : t.idle}
-                      </span>
-                      {it.proxy && (
-                        <span
-                          className="badge proxy"
-                          title={`${it.proxy.scheme}://${it.proxy.host}:${it.proxy.port}`}
-                        >
-                          {t.proxyBadge(it.proxy.scheme)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="row">
-                      <button
-                        className="primary"
-                        disabled={busy === it.id}
-                        onClick={() => void act(it.id, () => window.api.identity.open(it.id))}
-                      >
-                        {it.isOpen ? t.focus : t.openWindow}
-                      </button>
-                      <button
-                        className="ghost"
-                        disabled={!it.isOpen || busy === it.id}
-                        onClick={() => void act(it.id, () => window.api.identity.close(it.id))}
-                      >
-                        {t.close}
-                      </button>
-                      <button
-                        className="danger"
-                        disabled={busy === it.id}
-                        onClick={() => void act(it.id, () => window.api.identity.remove(it.id))}
-                      >
-                        {t.remove}
-                      </button>
-                    </div>
-                  </div>
-
-                  <table className="kv small">
-                    <tbody>
-                      <tr>
-                        <th>partition</th>
-                        <td>
-                          <code>{it.partition}</code>
-                        </td>
-                      </tr>
-                      <tr>
-                        <th>targetId</th>
-                        <td>
-                          {it.targetId ? (
-                            <code>{it.targetId}</code>
-                          ) : (
-                            <span className="dim">{t.targetIdPending}</span>
-                          )}
-                        </td>
-                      </tr>
-                      <tr>
-                        <th>{t.currentPage}</th>
-                        <td className="ellip">
-                          {it.title ? (
-                            <>
-                              {it.title}
-                              {it.currentUrl && hostOf(it.currentUrl) && (
-                                <span className="dim"> · {hostOf(it.currentUrl)}</span>
-                              )}
-                            </>
-                          ) : it.currentUrl ? (
-                            <code>{it.currentUrl}</code>
-                          ) : (
-                            <span className="dim">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-
-                  <ProxyPanel
-                    t={t}
-                    proxy={it.proxy}
-                    busy={busy === it.id}
-                    onSave={(input) => act(it.id, () => window.api.identity.setProxy(it.id, input))}
-                    onClear={() => act(it.id, () => window.api.identity.clearProxy(it.id))}
-                    onTest={() => window.api.identity.testProxy(it.id)}
-                  />
-
-                  {it.isOpen && it.targetId && (
-                    <details>
-                      <summary>{t.manualSummary}</summary>
-                      <pre className="cmd">
-                        {[
-                          t.cmdPreferMcp,
-                          ``,
-                          t.cmdManual,
-                          `"${bin}" --session ${sessionName} --cdp ${port ?? '<port>'} \\`,
-                          `  --no-pin-tab batch "tab ${it.targetId}" "snapshot -i"`,
-                          ``,
-                          t.cmdPitfalls,
-                          t.cmdPitfall1a,
-                          t.cmdPitfall1b,
-                          t.cmdPitfall2a,
-                          t.cmdPitfall2b
-                        ].join('\n')}
-                      </pre>
-                    </details>
-                  )}
-                </div>
-              )
-            })}
+          <div className="utilities">
+            <Appearance zh={zh} onError={setError} />
+            <button
+              className="quiet"
+              title={zh ? 'Switch to English' : '切换到中文'}
+              onClick={() => {
+                const next = zh ? 'en' : 'zh'
+                saveLang(next)
+                setLang(next)
+              }}
+            >
+              <Icon name="globe" />
+              {zh ? 'EN' : '中文'}
+            </button>
+          </div>
+        </header>
+        {blocked && (
+          <div role="status" className="popup-toast">
+            {t.popupBlocked(blocked)}
           </div>
         )}
-      </section>
-
-      {/* ── Agent 接入 ─────────────────────────────────────── */}
-      <section className="card">
-        <h2>{t.agentSection}</h2>
-        {mcp ? (
+        {error && (
+          <div className="err row" role="alert">
+            {error}
+            <button
+              onClick={() => {
+                setError('')
+                void inspect()
+                void list()
+              }}
+            >
+              {t.refresh}
+            </button>
+          </div>
+        )}
+        {dashboardError && (
+          <div className="err" role="alert">
+            {dashboardError}
+          </div>
+        )}
+        {identities === null ? (
+          <p role="status">{t.loading}</p>
+        ) : (
           <>
-            <p className="hint">
-              {t.noInstallNeeded1}
-              <strong>{t.noInstallNeeded2}</strong>
-              {t.noInstallNeeded3}
-            </p>
-
-            <div className="row">
-              <button
-                className="primary"
-                disabled={busy === 'mcp'}
-                onClick={() => void installCodex()}
-              >
-                {mcp.codexInstalled ? t.rewriteCodex : t.installCodex}
-              </button>
-              <button className="ghost" onClick={() => void copy('toml', mcp.codexToml)}>
-                {t.copyToml}
-              </button>
-              <button className="ghost" onClick={() => void copy('claude', mcp.claudeCommand)}>
-                {t.copyClaude}
-              </button>
-              {(copied === 'toml' || copied === 'claude') && (
-                <span className="copied">{t.copied}</span>
+            <div className="pane" hidden={view !== 'workspace'} data-pane="workspace">
+              {!identities.length && (
+                <div className="intro">
+                  <Icon name="window" size={23} />
+                  <div>
+                    <strong>
+                      {zh ? '创建第一个浏览器身份' : 'Create your first browser identity'}
+                    </strong>
+                    <p>
+                      {zh
+                        ? '填写名称和常用网址，打开窗口登录。每个身份独立保存登录状态。'
+                        : 'Enter a name and website, then open its window to sign in. Each identity keeps its own sign-in.'}
+                    </p>
+                  </div>
+                  <button onClick={() => jump('connect')}>
+                    {zh ? '接入 Agent' : 'Connect an agent'}
+                    <Icon name="arrow" />
+                  </button>
+                </div>
               )}
+              <Workspace
+                identities={identities}
+                dashboard={dashboard}
+                lang={lang}
+                refresh={refresh}
+              />
             </div>
-
-            {installed && (
-              <div className={installed.ok ? 'note ok' : 'note bad-note'}>
-                {installed.ok
-                  ? `${
-                      installed.action === 'created'
-                        ? t.installedCreated
-                        : installed.action === 'updated'
-                          ? t.installedUpdated
-                          : t.installedUnchanged
-                    }${installed.backup ? t.backupNote : ''}${t.restartCodex}`
-                  : t.installFailed(String(installed.error))}
+            {view === 'activity' && (
+              <div className="pane">
+                <Activity
+                  identities={identities}
+                  dashboard={dashboard}
+                  lang={lang}
+                  refresh={refreshDashboard}
+                />
               </div>
             )}
-
-            {/* 本项目最独特的部分：一段能让 agent 自己接入、自己理解能力边界的 prompt */}
-            <div className="agent-block">
-              <h3>{t.selfServeTitle}</h3>
-              <p>{t.selfServeHint}</p>
-              <pre className="prompt">{prompt}</pre>
-              <div className="row">
-                <button className="primary" onClick={() => void copy('prompt', prompt)}>
-                  {t.copyPrompt}
-                </button>
-                {copied === 'prompt' && <span className="copied">{t.copiedGoPaste}</span>}
-              </div>
+            <div hidden={view !== 'connect'} className="pane">
+              <Connections
+                identities={identities}
+                lang={lang}
+                info={info}
+                mcp={mcp}
+                refresh={inspect}
+              />
             </div>
-
-            <details>
-              <summary>{t.detailsSummary}</summary>
-              <table className="kv" style={{ marginTop: 10 }}>
-                <tbody>
-                  <tr>
-                    <th>{t.codexConfigRow}</th>
-                    <td>
-                      {mcp.codexInstalled ? (
-                        <span className="ok-txt">{t.configured}</span>
-                      ) : (
-                        <span className="dim">{t.notConfigured}</span>
-                      )}{' '}
-                      <code className="path">{mcp.codexConfigPath}</code>
-                    </td>
-                  </tr>
-                  <tr>
-                    <th>{t.mcpScript}</th>
-                    <td>
-                      {mcp.scriptExists ? '' : <span className="bad">{t.missing}</span>}
-                      <code className="path">{mcp.scriptPath}</code>
-                    </td>
-                  </tr>
-                  <tr>
-                    <th>{t.runtime}</th>
-                    <td>
-                      <code className="path">{mcp.nodeRuntime}</code>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-              <pre className="cmd">{mcp.codexToml}</pre>
-              <pre className="cmd">{mcp.claudeCommand}</pre>
-            </details>
           </>
-        ) : (
-          <p className="dim">{t.loading}</p>
         )}
-      </section>
-
-      {/* ── 运行时诊断 ─────────────────────────────────────── */}
-      <section className="card">
-        <h2>{t.runtimeSection}</h2>
-        {info ? (
-          <table className="kv">
-            <tbody>
-              <tr>
-                <th>{t.cdpPort}</th>
-                <td>
-                  {port ? (
-                    <code>{port}</code>
-                  ) : (
-                    <span className="bad">
-                      {t.notReady} {info.cdpError ? `— ${info.cdpError}` : ''}
-                    </span>
-                  )}
-                </td>
-              </tr>
-              <tr>
-                <th>Bridge</th>
-                <td>
-                  <code className="path">{info.bridgeUrl}/info</code>
-                </td>
-              </tr>
-              <tr>
-                <th>{t.discoveryFile}</th>
-                <td>
-                  <code className="path">{info.bridgeFile}</code>
-                </td>
-              </tr>
-              <tr>
-                <th>agent-browser</th>
-                <td>
-                  <code className="path">{info.agentBrowserPath}</code>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        ) : (
-          <p className="dim">{t.loading}</p>
-        )}
-        <div className="row">
-          <button className="ghost" onClick={() => void loadTargets()}>
-            {t.viewRawTargets}
-          </button>
-          <button className="ghost" onClick={() => void refresh()}>
-            {t.refresh}
-          </button>
-        </div>
-        {targets && (
-          <pre className="targets">
-            {targets.length
-              ? targets.map((t) => `[${t.type}] ${t.id}\n  ${t.title}\n  ${t.url}`).join('\n\n')
-              : t.noTargets}
-          </pre>
-        )}
-      </section>
+      </main>
+      {quick && (
+        <QuickOpen
+          close={() => setQuick(false)}
+          names={names}
+          jump={jump}
+          identities={identities ?? []}
+          zh={zh}
+        />
+      )}
     </div>
   )
 }
-
 export default App

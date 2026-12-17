@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
 const api = {
+  command: (name: string, args: Record<string, unknown>) =>
+    ipcRenderer.invoke('runtime:command', name, args),
   identity: {
     list: () => ipcRenderer.invoke('identity:list'),
     add: (name: string, homeUrl?: string) => ipcRenderer.invoke('identity:add', name, homeUrl),
@@ -23,9 +25,15 @@ const api = {
   },
   mcp: {
     info: () => ipcRenderer.invoke('mcp:info'),
+    installClaude: () => ipcRenderer.invoke('mcp:installClaude'),
     installCodex: () => ipcRenderer.invoke('mcp:installCodex')
   },
   app: {
+    setTheme: (theme: 'system' | 'dark' | 'light') => ipcRenderer.invoke('app:setTheme', theme),
+    onDashboardChanged: (handler: () => void) => {
+      ipcRenderer.on('dashboard:changed', handler)
+      return () => ipcRenderer.removeListener('dashboard:changed', handler)
+    },
     // 语言由主界面决定，主进程负责广播给各身份窗口的顶栏 ——
     // 顶栏是独立文档，读不到主界面的 localStorage。
     setLanguage: (lang: string) => ipcRenderer.invoke('app:setLanguage', lang),

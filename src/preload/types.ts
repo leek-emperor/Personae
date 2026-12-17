@@ -1,4 +1,6 @@
+import type { IdentityPreferences, TabState } from '../shared/tabs'
 export type ChildWindowState = {
+  openerTabId?: string
   targetId: string | null
   url: string | null
   title: string | null
@@ -27,7 +29,8 @@ export type ProxyInput = {
 
 export type ProxyTestResult = { ok: boolean; ip?: string; error?: string }
 
-export type IdentityState = {
+export type IdentityState = IdentityPreferences & {
+  tabs: TabState[]
   id: string
   name: string
   homeUrl: string
@@ -63,6 +66,8 @@ export type McpSetupInfo = {
   agentBrowser: string
   codexConfigPath: string
   codexToml: string
+  claudeInstalled: boolean
+  claudeConfigPath: string
   claudeCommand: string
   scriptExists: boolean
   codexInstalled: boolean
@@ -77,6 +82,7 @@ export type InstallResult = {
 }
 
 export type Api = {
+  command: <T = unknown>(name: string, args: Record<string, unknown>) => Promise<T>
   identity: {
     list: () => Promise<IdentityState[]>
     add: (name: string, homeUrl?: string) => Promise<IdentityState>
@@ -94,9 +100,12 @@ export type Api = {
   }
   mcp: {
     info: () => Promise<McpSetupInfo>
+    installClaude: () => Promise<InstallResult>
     installCodex: () => Promise<InstallResult>
   }
   app: {
+    setTheme: (theme: 'system' | 'dark' | 'light') => Promise<void>
+    onDashboardChanged: (handler: () => void) => () => void
     setLanguage: (lang: string) => Promise<void>
     getPopupBlocker: () => Promise<boolean>
     setPopupBlocker: (enabled: boolean) => Promise<boolean>

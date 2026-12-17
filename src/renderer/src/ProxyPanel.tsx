@@ -1,3 +1,4 @@
+import { parseProxyInput } from '../../main/proxy'
 import { useState } from 'react'
 import type { ProxyState, ProxyTestResult, ProxyInput } from '../../preload/types'
 import type { Dict } from './i18n'
@@ -16,6 +17,7 @@ export function ProxyPanel({
   proxy,
   busy,
   onSave,
+  zh,
   onClear,
   onTest
 }: {
@@ -23,6 +25,7 @@ export function ProxyPanel({
   proxy: ProxyState | null
   busy: boolean
   onSave: (input: ProxyInput) => Promise<void>
+  zh: boolean
   onClear: () => Promise<void>
   onTest: () => Promise<ProxyTestResult>
 }): React.JSX.Element {
@@ -34,6 +37,12 @@ export function ProxyPanel({
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<ProxyTestResult | null>(null)
 
+  const changed =
+    !!password ||
+    scheme !== (proxy?.scheme ?? 'http') ||
+    host !== (proxy?.host ?? '') ||
+    port !== String(proxy?.port ?? '') ||
+    username !== (proxy?.username ?? '')
   const save = async (): Promise<void> => {
     setResult(null)
     const input: ProxyInput = { scheme, host, port, username }
@@ -44,6 +53,8 @@ export function ProxyPanel({
   }
 
   const clear = async (): Promise<void> => {
+    if (!window.confirm(zh ? '移除代理并切换为直连？' : 'Remove proxy and connect directly?'))
+      return
     setResult(null)
     await onClear()
     setScheme('http')
@@ -79,7 +90,7 @@ export function ProxyPanel({
         )}
       </summary>
 
-      <div className="proxy-form">
+      <div className="proxy-form" onInput={() => setResult(null)}>
         <div className="row">
           <select
             value={scheme}
@@ -91,12 +102,33 @@ export function ProxyPanel({
             <option value="socks5">SOCKS5</option>
           </select>
           <input
+            aria-label={t.proxyHost}
             placeholder={t.proxyHost}
             value={host}
             onChange={(e) => setHost(e.target.value)}
+            onPaste={(event) => {
+              const value = event.clipboardData.getData('text').trim()
+              if (!value.includes('://')) return
+              event.preventDefault()
+              const config = parseProxyInput(value)
+              if ('error' in config) {
+                setResult({
+                  ok: false,
+                  error: zh ? config.error : 'Check proxy protocol, host and port.'
+                })
+                return
+              }
+              setResult(null)
+              setHost(config.host)
+              setScheme(config.scheme)
+              setPort(String(config.port))
+              setUsername(config.username || '')
+              setPassword(config.password || '')
+            }}
             style={{ flex: 2 }}
           />
           <input
+            aria-label={t.proxyPort}
             placeholder={t.proxyPort}
             value={port}
             onChange={(e) => setPort(e.target.value)}
@@ -105,12 +137,15 @@ export function ProxyPanel({
         </div>
         <div className="row">
           <input
+            aria-label={t.proxyUser}
             placeholder={t.proxyUser}
             value={username}
             onChange={(e) => setUsername(e.target.value)}
           />
           <input
             type="password"
+            autoComplete="new-password"
+            aria-label={t.proxyPass}
             placeholder={proxy?.hasPassword ? t.proxyPassKept : t.proxyPass}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -123,12 +158,17 @@ export function ProxyPanel({
         )}
 
         <div className="row">
-          <button className="primary" disabled={busy || !host || !port} onClick={() => void save()}>
+          <button
+            className="primary"
+            disabled={busy || !changed || !host || (!port && !host.includes('://'))}
+            onClick={() => void save()}
+          >
             {t.proxySave}
           </button>
           <button
             className="ghost"
-            disabled={busy || !proxy || testing}
+            disabled={busy || !proxy || testing || changed}
+            title={changed ? (zh ? '请先保存代理' : 'Save changes before testing') : undefined}
             onClick={() => void test()}
           >
             {testing ? t.proxyTesting : t.proxyTest}

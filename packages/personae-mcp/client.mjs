@@ -1,0 +1,250 @@
+import { Agent, request } from 'node:http'
+import { diagnostic } from './diagnostics.mjs'
+export { diagnostic } from './diagnostics.mjs'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, existsSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { homedir } from 'node:os'
+import { catalog, validateArgs } from './catalog.mjs'
+export { catalog }
+
+const here = dirname(fileURLToPath(import.meta.url))
+export const version = JSON.parse(
+  readFileSync(
+    join(here, existsSync(join(here, 'mcp-version.json')) ? 'mcp-version.json' : 'package.json'),
+    'utf8'
+  )
+).version
+
+const APP_NAME_CANDIDATES = [
+  'Personae',
+  'personae',
+  'MultiIdentityBrowser',
+  'multi-identity-browser',
+  'el-test'
+]
+
+function userDataBase() {
+  return process.platform === 'darwin'
+    ? join(homedir(), 'Library', 'Application Support')
+    : process.platform === 'win32'
+      ? process.env.APPDATA || join(homedir(), 'AppData', 'Roaming')
+      : process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
+}
+
+// 环境变量覆盖。PERSONAE_* 是当前前缀，MIB_* 是改名前的旧前缀，
+// 保留是为了不破坏已经写好的配置。
+function envOverride(name) {
+  return process.env[`PERSONAE_${name}`] || process.env[`MIB_${name}`]
+}
+
+function bridgeFile() {
+  const explicit = envOverride('BRIDGE_FILE')
+  if (explicit) return explicit
+
+  const base = userDataBase()
+  const custom = envOverride('APP_NAME')
+  const names = custom ? [custom, ...APP_NAME_CANDIDATES] : APP_NAME_CANDIDATES
+
+  const found = []
+  for (const n of names) {
+    const f = join(base, n, 'agent-bridge.json')
+    if (existsSync(f)) found.push(f)
+  }
+
+  // 优先选进程仍存活的那个。
+  //
+  // 为什么需要这一步：改过 productName / package.json name 之后，旧目录名下的
+  // 发现文件不会被自动清掉。若只按固定顺序取第一个存在的，就可能连到一个
+  // 已退出的 app（bridge 端口早已释放），表现为工具全部超时或返回空。
+  // 发现文件里记了 pid，用 kill(pid, 0) 做零成本存活探测。
+  for (const f of found) {
+    try {
+      const { pid } = JSON.parse(readFileSync(f, 'utf8'))
+      if (typeof pid === 'number') {
+        process.kill(pid, 0) // 不发信号，只探测进程是否存在
+        return f
+      }
+    } catch {
+      /* 进程已退出或文件损坏，试下一个 */
+    }
+  }
+
+  // 都不存活时返回第一个存在的（让 readBridge 报出带上下文的错误），
+  // 一个都没有则返回首选路径
+  return found[0] ?? join(base, names[0], 'agent-bridge.json')
+}
+
+function readBridge() {
+  const file = bridgeFile()
+  let info
+  try {
+    info = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    throw new Error('NO_BRIDGE: Discovery file unavailable.')
+  }
+  if (
+    !info ||
+    !/^http:\/\/127\.0\.0\.1:\d+$/.test(info.bridgeUrl) ||
+    typeof info.token !== 'string' ||
+    !info.token
+  ) {
+    throw new Error('INVALID_BRIDGE: Start Personae v0.3 or later.')
+  }
+  return info
+}
+
+const guide = {
+  start:
+    'list_identities → open_identity → snapshot → click/fill → release_session. Use identity IDs. Optional target is a tab or popup ID. Never use the title to infer identity.',
+  snapshot:
+    'Pass snapshotId with @eN. Use since for a diff. On stale references, re-observe and check the intended target before acting.',
+  act: 'Use commands as [{"name":"wait_for","args":{"selector":"main"}},{"name":"get_text","args":{"ref":"main"}}]. Identity and target belong to the outer call. Use page actions only, without nested batches, files, or eval. Legacy strings need raw permission and support snapshot -i, click REF, fill REF VALUE, press KEY, open URL, get url and get text REF. Check state before retrying any failed batch.',
+  sessions:
+    'One writer per identity. Use acquire_session with waitMs for contention. Use request_takeover for sign-in, then check get_session_status. Always release_session when done.',
+  workflows:
+    'list_skills → get_skill → run_skill. Check the parameters and target. A person confirms the replay. After a failure verify completed actions before resuming from a one-based step.'
+}
+
+function loadSkill(section = '') {
+  const q = section.trim().toLowerCase()
+  const exact = Object.hasOwn(guide, q) || catalog.some((t) => t.name === q)
+  const entries = Object.entries(guide).filter(
+    ([name, hint]) =>
+      !q || (exact ? name === q : name.includes(q) || hint.toLowerCase().includes(q))
+  )
+  const tools = catalog
+    .filter(
+      (t) => q && ((exact ? t.name === q : t.name.includes(q)) || t.group.toLowerCase() === q)
+    )
+    .map((t) => ({ name: t.name, ...t.inputSchema }))
+  return { sections: Object.keys(guide), guide: Object.fromEntries(entries), tools }
+}
+
+// A dedicated loopback connection never sends the discovery token via a proxy.
+// Disallow redirects, which might otherwise disclose that token.
+const localAgent = new Agent({ keepAlive: true, maxFreeSockets: 4 })
+function bridgeRequest(body, signal) {
+  const { bridgeUrl, token } = readBridge()
+  return new Promise((resolve, reject) => {
+    const unavailable = (cause) =>
+      reject(
+        new Error(
+          'BRIDGE_UNAVAILABLE: ' +
+            (signal.aborted ? 'Request cancelled or timed out.' : 'Local connection failed.'),
+          { cause }
+        )
+      )
+    const req = request(
+      bridgeUrl + (body ? '/command' : '/info'),
+      {
+        agent: localAgent,
+        method: body ? 'POST' : 'GET',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        signal
+      },
+      async (response) => {
+        try {
+          response.setEncoding('utf8')
+          let raw = ''
+          for await (const chunk of response) raw += chunk
+          const payload = JSON.parse(raw)
+          if (response.statusCode !== 200 || payload.error) {
+            reject(new Error(payload.error || 'BRIDGE_HTTP_' + response.statusCode))
+            return
+          }
+          resolve(body ? (payload.result ?? null) : payload)
+        } catch (err) {
+          unavailable(err)
+        }
+      }
+    )
+    req.once('error', unavailable)
+    req.end(body)
+  })
+}
+
+async function doctor(signal) {
+  const started = performance.now()
+  const desktop = await bridgeRequest(undefined, signal)
+  if (typeof desktop.version !== 'string') throw new Error('INVALID_BRIDGE')
+  return {
+    connected: true,
+    clientVersion: version,
+    desktopVersion: desktop.version,
+    commands: catalog.length,
+    latencyMs: Math.round(performance.now() - started),
+    next:
+      version === desktop.version
+        ? 'list_identities'
+        : 'Versions differ. Use the client bundled with your desktop for a matching catalog.'
+  }
+}
+
+async function scoped(clientName, identity, work, options = {}) {
+  // A new owner prevents accidentally releasing an existing caller's lease.
+  const owner = createClient({ clientName })
+  const { waitMs, ttlMs } = options
+  const lease = await owner.call('acquire_session', {
+    identity,
+    ...(waitMs !== undefined ? { waitMs } : {}),
+    ...(ttlMs !== undefined ? { ttlMs } : {})
+  })
+  identity = lease.identity
+  let active = true
+  let result
+  try {
+    const call = async (name, args = {}, config) => {
+      if (!active) throw Error('SESSION_ENDED')
+      if (
+        ['acquire_session', 'release_session', 'request_takeover'].includes(name) ||
+        Object.hasOwn(args, 'identity')
+      )
+        throw Error('INVALID_ARGUMENT: session control and identity belong to withSession')
+      return owner.call(name, { ...args, identity }, config)
+    }
+    result = await work({
+      identity,
+      call,
+      batch: (commands, scope = {}) => call('act', { ...scope, commands })
+    })
+  } catch (err) {
+    active = false
+    // Preserve the original failure if a user intervention prevented release.
+    await owner.call('release_session', { identity }).catch(() => {})
+    throw err
+  }
+  active = false
+  try {
+    await owner.call('release_session', { identity })
+  } catch (err) {
+    throw Error(
+      'SESSION_CLEANUP_FAILED: Task finished. Check session status before retrying. ' + err.message,
+      { cause: err }
+    )
+  }
+  return result
+}
+
+/** Use one client per independent task. Calls never retry failed mutations. */
+export function createClient({ clientId = randomUUID(), clientName = 'Personae SDK' } = {}) {
+  if (typeof clientId !== 'string' || !clientId.trim() || clientId.length > 160)
+    throw Error('INVALID_ARGUMENT: clientId must be 1–160 characters')
+  return {
+    clientId,
+    withSession: (identity, work, options) => scoped(clientName, identity, work, options),
+    async call(name, args = {}, options = {}) {
+      try {
+        validateArgs(name, args)
+        if (name === 'load_skill') return loadSkill(args.section)
+        const signal = options.signal ?? AbortSignal.timeout(name === 'doctor' ? 4000 : 120000)
+        if (name === 'doctor') return await doctor(signal)
+        return await bridgeRequest(JSON.stringify({ name, args, clientId, clientName }), signal)
+      } catch (err) {
+        const { code, hint } = diagnostic(err)
+        throw Object.assign(err, { code, hint })
+      }
+    }
+  }
+}

@@ -1,4 +1,8 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import { bindUpdates, identityChanged } from './events'
+import { dispatch } from './runtime'
+import { setupSessions, forgetSession } from './sessions'
+import { setupRemote } from './remote'
+import { app, shell, BrowserWindow, ipcMain, nativeTheme } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -10,20 +14,29 @@ import {
   stopAgentBridge,
   bridgePort,
   bridgeFilePath,
-  agentBrowserPath,
-  refreshBridgeFile
+  agentBrowserPath
 } from './agent-bridge'
-import { getMcpSetupInfo, installCodexConfig, isCodexConfigured } from './mcp-setup'
+import {
+  getMcpSetupInfo,
+  installCodexConfig,
+  isCodexConfigured,
+  installClaudeConfig,
+  isClaudeConfigured
+} from './mcp-setup'
 
 // 必须在 app ready 之前开启 CDP —— 命令行 switch 只在启动时生效
-enableCdp()
+const debugPort = process.env.PERSONAE_DEBUG_CDP === '1'
+if (debugPort) enableCdp()
 
 let mainWindow: BrowserWindow | null = null
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1040,
-    height: 760,
+    width: 1220,
+    minWidth: 780,
+    minHeight: 540,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#191a1c' : '#ffffff',
+    height: 860,
     show: false,
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
@@ -33,11 +46,18 @@ function createWindow(): void {
     }
   })
 
-  mainWindow.on('ready-to-show', () => mainWindow?.show())
+  const win = mainWindow
+  win.once('ready-to-show', () => win.show())
+  win.once('closed', () => {
+    if (mainWindow === win) {
+      mainWindow = null
+    }
+  })
 
   // 控制台窗口自身的外链走系统浏览器（它不是身份窗口，不受单 target 约束）
+  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault())
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (/^https?:\/\//i.test(details.url)) void shell.openExternal(details.url)
     return { action: 'deny' }
   })
 
@@ -49,6 +69,11 @@ function createWindow(): void {
 }
 
 function registerIpc(): void {
+  ipcMain.handle('runtime:command', (event, name, args) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame)
+      throw Error('LOCAL_ONLY')
+    return dispatch(name, args, 'local', 'Personae')
+  })
   ipcMain.handle('identity:list', () => identityManager.list())
 
   ipcMain.handle('identity:add', async (_e, name: string, homeUrl?: string) => {
@@ -57,7 +82,7 @@ function registerIpc(): void {
 
   ipcMain.handle('identity:open', async (_e, id: string) => {
     const state = await identityManager.openWindow(id)
-    refreshBridgeFile()
+
     return state
   })
 
@@ -68,6 +93,7 @@ function registerIpc(): void {
 
   ipcMain.handle('identity:remove', async (_e, id: string) => {
     await identityManager.remove(id)
+    forgetSession(id)
     return true
   })
 
@@ -83,7 +109,7 @@ function registerIpc(): void {
     let cdpPort: number | null = null
     let cdpError: string | null = null
     try {
-      cdpPort = await discoverCdpPort(3000)
+      if (debugPort) cdpPort = await discoverCdpPort(3000)
     } catch (err) {
       cdpError = err instanceof Error ? err.message : String(err)
     }
@@ -99,7 +125,7 @@ function registerIpc(): void {
 
   ipcMain.handle('agent:targets', async () => {
     try {
-      return { targets: await listTargets() }
+      return { targets: debugPort ? await listTargets() : [] }
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) }
     }
@@ -108,13 +134,26 @@ function registerIpc(): void {
   // ── MCP 一键配置：用户无需装 Node / agent-browser ──────────────
   ipcMain.handle('mcp:info', async () => ({
     ...getMcpSetupInfo(),
+    claudeInstalled: await isClaudeConfigured(),
     codexInstalled: await isCodexConfigured()
   }))
 
+  ipcMain.handle('mcp:installClaude', () => installClaudeConfig())
   ipcMain.handle('mcp:installCodex', () => installCodexConfig())
 
-  // 主界面切换语言 → 转发给所有已打开身份窗口的顶栏。
-  // 顶栏是独立文档，读不到主界面的 localStorage，只能靠主进程中转。
+  // Keep the browser chrome in sync even when the dashboard is closed on macOS.
+  let appearance: 'system' | 'dark' | 'light' = 'system'
+  const applyTheme = (): void => {
+    const theme =
+      appearance === 'system' ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : appearance
+    identityManager.setTheme(theme)
+    mainWindow?.setBackgroundColor(theme === 'dark' ? '#191a1c' : '#ffffff')
+  }
+  nativeTheme.on('updated', applyTheme)
+  ipcMain.handle('app:setTheme', (_event, mode) => {
+    appearance = mode === 'dark' || mode === 'light' ? mode : 'system'
+    applyTheme()
+  })
   ipcMain.handle('app:setLanguage', (_e, lang: string) => {
     identityManager.setLanguage(lang)
   })
@@ -152,41 +191,45 @@ app.whenReady().then(async () => {
     })
   })
 
-  // 身份状态变化 → 通知渲染层 + 刷新给外部 agent 的发现文件
+  bindUpdates((topic) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(topic + ':changed')
+  })
+  // 身份状态变化 → 通知渲染层
   identityManager.onChange(() => {
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('identity:changed')
+      identityChanged()
       // 有被拦截的弹窗则单独推给界面做提示（读一次即消费）
       const blocked = identityManager.takeBlockedPopup()
       if (blocked) mainWindow.webContents.send('app:popupBlocked', blocked.url)
     }
-    refreshBridgeFile()
   })
 
+  setupSessions()
+  setupRemote((name, args, id, label) => dispatch(name, args, 'remote:' + id, label))
   registerIpc()
   // 身份窗口顶栏的导航 IPC（后退/前进/刷新/主页/地址栏）
   identityManager.registerChromeIpc()
-  createWindow()
-
   try {
     await startAgentBridge()
   } catch (err) {
     console.error('[main] agent bridge 启动失败:', err)
   }
 
-  // 打印一次接入信息，方便直接复制给 codex
-  try {
-    const port = await discoverCdpPort(8000)
-    console.log(`\n[personae] CDP 端口: ${port}`)
-    console.log(`[personae] Agent Bridge: http://127.0.0.1:${bridgePort()}/info`)
-    console.log(`[personae] 发现文件: ${bridgeFilePath()}`)
-    console.log(`[personae] agent-browser: ${agentBrowserPath()}\n`)
-  } catch (err) {
-    console.error('[main] CDP 端口发现失败:', err)
-  }
+  createWindow()
+  if (debugPort)
+    try {
+      const port = await discoverCdpPort(8000)
+      console.log(`\n[personae] CDP 端口: ${port}`)
+      console.log(`[personae] Agent Bridge: http://127.0.0.1:${bridgePort()}/info`)
+      console.log(`[personae] 发现文件: ${bridgeFilePath()}`)
+      console.log(`[personae] agent-browser: ${agentBrowserPath()}\n`)
+    } catch (err) {
+      console.error('[main] CDP 端口发现失败:', err)
+    }
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (!mainWindow) createWindow()
+    else mainWindow.show()
   })
 })
 

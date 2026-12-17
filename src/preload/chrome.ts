@@ -1,3 +1,4 @@
+import type { TabState, ToolbarStatus, ToolbarAction } from '../shared/tabs'
 import { contextBridge, ipcRenderer } from 'electron'
 
 /**
@@ -10,6 +11,12 @@ import { contextBridge, ipcRenderer } from 'electron'
  * 环境干净，也避免网页探测到注入。
  */
 export type ChromeState = {
+  tabs: TabState[]
+  failure?: { url: string; code: string }
+  canReopen: boolean
+  theme: 'dark' | 'light'
+  favorites: string[]
+  agent: ToolbarStatus | null
   url: string | null
   title: string | null
   canGoBack: boolean
@@ -20,6 +27,13 @@ export type ChromeState = {
 }
 
 const api = {
+  onAddress: (cb: () => void) => {
+    ipcRenderer.on('chrome:address', () => cb())
+  },
+  tab: (command: 'reopen_tab' | 'create_tab' | 'activate_tab' | 'close_tab', target?: string) =>
+    ipcRenderer.send('chrome:tab', command, target),
+  favorite: () => ipcRenderer.send('chrome:favorite'),
+  control: (action: ToolbarAction) => ipcRenderer.send('chrome:control', action),
   back: () => ipcRenderer.send('chrome:back'),
   forward: () => ipcRenderer.send('chrome:forward'),
   reload: () => ipcRenderer.send('chrome:reload'),
