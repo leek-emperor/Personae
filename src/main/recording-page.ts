@@ -6,7 +6,9 @@ import type { RecordedStep } from '../shared/recording'
  */
 export function recordingPage(
   request:
-    { start: string } | { stop: true } | { step: RecordedStep; value: string; inspect?: boolean }
+    | { start: string }
+    | { stop: true }
+    | { step: RecordedStep; value: string; inspect?: boolean; nativeClick?: boolean }
 ): string {
   const world = window as Window & { capture?: AbortController }
   const sensitive = (el: Element): boolean => {
@@ -40,6 +42,13 @@ export function recordingPage(
     if (sensitive(el)) return 'MANUAL_STEP'
     if (request.inspect) return 'OK'
     el.scrollIntoView({ block: 'center', behavior: 'instant' })
+    if (request.nativeClick) {
+      const rect = el.getBoundingClientRect()
+      const x = Math.floor(rect.x + rect.width / 2),
+        y = Math.floor(rect.y + rect.height / 2)
+      if (!el.contains(document.elementFromPoint(x, y))) return 'WAIT'
+      return 'POINT:' + JSON.stringify([x, y])
+    }
     el.focus()
     if (step.action === 'click') el.click()
     else if (step.action === 'enter') {

@@ -2,6 +2,7 @@ import { BrowserWindow, WebContentsView, session, app, ipcMain, net } from 'elec
 import { writeFile, readFile, mkdir, rename } from 'fs/promises'
 import { join, dirname } from 'path'
 import { is } from '@electron-toolkit/utils'
+import { IdentityHost } from './identity-host'
 import { TabWorkspace, webUrl } from './workspace'
 import { identityColor } from '../shared/colors'
 import type { IdentityPreferences, TabState, ToolbarAction, ToolbarStatus } from '../shared/tabs'
@@ -53,6 +54,7 @@ export type ProxyState = {
 export type IdentityState = Omit<Identity, 'proxy'> & {
   partition: string
   isOpen: boolean
+  detached: boolean
   /** CDP targetId，窗口打开后才有；窗口重建会变 */
   targetId: string | null
   currentUrl: string | null
@@ -77,18 +79,15 @@ export type ChildWindowState = {
 
 type Listener = () => void
 
-/**
- * 身份（partition）管理器。
- *
- * 设计约束（决定了 agent-browser 能不能可靠指定身份）：
- *   1. 一个身份 = 一个 persist: partition = 一个 BrowserWindow，严格一对一
- *   2. Each window owns its tab and popup collection. Unspecified targets follow the active tab.
- *   3. partition ↔ targetId 映射由主进程维护 —— CDP 侧看不到 partition 概念，
- *      这层映射是外部 agent 能定位身份的唯一依据
- */
+type DetachedFactory = (id: string, name: string) => BrowserWindow
+
+/** Each identity owns its partition and tabs independently of the displaying window. */
 class IdentityManager {
   private identities = new Map<string, Identity>()
-  private windows = new Map<string, BrowserWindow>()
+  private hosts = new Map<string, IdentityHost>()
+  private dashboard?: BrowserWindow
+  private createDetached?: DetachedFactory
+  private active: string | null = null
   /** 顶栏视图（本地 chrome.html） */
   private chromes = new Map<string, WebContentsView>()
   private workspaces = new Map<string, TabWorkspace>()
@@ -195,7 +194,7 @@ class IdentityManager {
     return [...this.identities.values()]
       .sort((a, b) => a.createdAt - b.createdAt)
       .map((it) => {
-        const win = this.windows.get(it.id)
+        const win = this.hosts.get(it.id)?.window
         const alive = !!win && !win.isDestroyed()
         // url / title 必须读内容视图而非外壳窗口 —— 外壳本身不加载远端内容
         const cwc = this.workspaces.get(it.id)?.current
@@ -204,6 +203,7 @@ class IdentityManager {
           ...it,
           partition: this.partitionOf(it.id),
           isOpen: alive,
+          detached: alive && win !== this.dashboard,
           targetId: this.workspaces.get(it.id)?.targetId ?? null,
           currentUrl: contentAlive ? cwc.getURL() : null,
           title: contentAlive ? cwc.getTitle() : null,
@@ -252,6 +252,10 @@ class IdentityManager {
         }
       ])
       .catch(() => undefined)
+  }
+
+  recordingPages(id: string): { page: Electron.WebContents; opener?: string; popup?: boolean }[] {
+    return this.workspaces.get(id)?.recordingPages() ?? []
   }
 
   page(id: string, target?: string): Electron.WebContents {
@@ -339,13 +343,90 @@ class IdentityManager {
     for (const push of this.pushers.values()) push()
   }
 
+  bindDashboard(win: BrowserWindow, createDetached: DetachedFactory): void {
+    this.dashboard = win
+    this.createDetached = createDetached
+    win.on('resize', () => {
+      if (this.active) this.hosts.get(this.active)?.layout()
+    })
+    win.once('closed', () => {
+      for (const [id, host] of this.hosts) if (host.window === win) this.dispose(id)
+      if (this.dashboard === win) this.dashboard = undefined
+    })
+  }
+
+  activeIdentity(): string | null {
+    return this.active
+  }
+
+  private hideActive(): void {
+    if (!this.active) return
+    this.hosts.get(this.active)?.contentView.setVisible(false)
+    this.active = null
+  }
+
+  showDashboard(): void {
+    this.hideActive()
+    if (this.dashboard && !this.dashboard.isDestroyed()) this.dashboard.webContents.focus()
+    this.emit()
+  }
+
+  private standalone(id: string): BrowserWindow {
+    if (!this.createDetached) throw Error('WINDOW_NOT_READY')
+    const win = this.createDetached(id, this.identities.get(id)!.name)
+    win.on('resize', () => this.hosts.get(id)?.layout())
+    win.once('closed', () => {
+      // An emptied shell also closes after reattachment. Its tabs have a new owner.
+      if (this.hosts.get(id)?.window === win) this.dispose(id)
+    })
+    return win
+  }
+
+  private present(id: string, host: IdentityHost): void {
+    if (host.window === this.dashboard) {
+      if (this.active !== id) this.hideActive()
+      this.active = id
+    }
+    host.show()
+    this.workspaces.get(id)?.current?.focus()
+    this.pushers.get(id)?.()
+    this.emit()
+  }
+
+  detach(id: string): void {
+    const host = this.hosts.get(id)
+    if (!host) throw Error('IDENTITY_NOT_OPEN')
+    if (host.window === this.dashboard) {
+      const win = this.standalone(id)
+      if (this.active === id) this.hideActive()
+      this.workspaces.get(id)!.moveTo(win)
+    }
+    this.present(id, host)
+  }
+
+  attach(id: string): void {
+    const host = this.hosts.get(id)
+    if (!host) throw Error('IDENTITY_NOT_OPEN')
+    if (!this.dashboard || this.dashboard.isDestroyed()) throw Error('DASHBOARD_CLOSED')
+    const previous = host.window
+    if (previous !== this.dashboard) {
+      this.workspaces.get(id)!.moveTo(this.dashboard)
+      previous.destroy()
+    }
+    this.present(id, host)
+  }
+
   /**
    * 打开（或聚焦）该身份的窗口。
    * 返回时 targetId 已解析完成，保证调用方拿到的映射可直接给 agent 用。
    */
   async openWindow(id: string): Promise<IdentityState> {
     const pending = this.opening.get(id)
-    if (pending) return pending
+    if (pending) {
+      const host = this.hosts.get(id)
+      if (host) this.present(id, host)
+      return pending
+    }
     const task = this.ensureWindow(id)
     this.opening.set(id, task)
     try {
@@ -359,11 +440,9 @@ class IdentityManager {
     const identity = this.identities.get(id)
     if (!identity) throw new Error(`身份不存在: ${id}`)
 
-    const existing = this.windows.get(id)
-    if (existing && !existing.isDestroyed()) {
-      if (existing.isMinimized()) existing.restore()
-      existing.show()
-      existing.focus()
+    const existing = this.hosts.get(id)
+    if (existing && !existing.window.isDestroyed()) {
+      this.present(id, existing)
       return this.list().find((x) => x.id === id)!
     }
 
@@ -375,29 +454,8 @@ class IdentityManager {
     identity.lastUsedAt = Date.now()
     void this.persist().catch(() => undefined)
 
-    // ── 窗口结构：顶栏 + 内容区 ────────────────────────────────────
-    // 用 WebContentsView（Electron 30+ 的官方方案）而不是 <webview> 标签：
-    //   · <webview> 官方已不推荐，且 agent-browser 连 webview target 时会报
-    //     "No page found"（它假设连接解析到 page 级 target）
-    //   · WebContentsView 的内容区就是一个独立的 type=page target，
-    //     前台和后台页面均可由 Agent 独立寻址
-    //
-    // 顶栏是本地 chrome.html，内容区加载第三方网页，两者进程隔离。
-    const win = new BrowserWindow({
-      minWidth: 520,
-      minHeight: 320,
-      width: 1180,
-      height: 820,
-      title: `${identity.name} — ${partition}`,
-      show: false,
-      autoHideMenuBar: true,
-      backgroundColor: '#2b2d31',
-      webPreferences: {
-        // 外壳窗口本身不加载远端内容，只做容器
-        contextIsolation: true,
-        nodeIntegration: false
-      }
-    })
+    const host = new IdentityHost(this.dashboard ?? this.standalone(id), () => this.closeWindow(id))
+    this.hosts.set(id, host)
 
     // 顶栏：本地页面 + 专用 preload
     const chrome = new WebContentsView({
@@ -408,18 +466,17 @@ class IdentityManager {
       }
     })
 
-    win.contentView.addChildView(chrome)
-    this.windows.set(id, win)
+    host.contentView.addChildView(chrome)
     this.chromes.set(id, chrome)
-    const workspace = new TabWorkspace(win, identity, partition, {
+    const workspace = new TabWorkspace(host, identity, partition, {
       focusAddress: () => {
-        if (chrome.webContents.isDestroyed()) return
+        if (!host.contentView.getVisible() || chrome.webContents.isDestroyed()) return
         chrome.webContents.focus()
         chrome.webContents.send('chrome:address')
       },
       favorite: () => this.toggleFavorite(id),
       changed: () => {
-        if (win.isDestroyed()) return
+        if (this.hosts.get(id) !== host) return
         this.pushers.get(id)?.()
         this.emit()
       },
@@ -434,50 +491,8 @@ class IdentityManager {
     workspace.bindShortcuts(chrome.webContents)
     this.workspaces.set(id, workspace)
 
-    // 外壳窗口自身必须加载点东西，并且必须有非空 title。
-    //
-    // 原因（实测踩到）：改成 WebContentsView 结构后外壳不再 loadURL，
-    // 它在 CDP 里就成了一个 url 和 title 全空的 page target。
-    // agent-browser 遍历 tab 时 attach 到这种空 target 会直接挂住
-    // （`tab list` 无响应、超时也不返回），导致身份定位失败。
-    //
-    // 用 about:blank 而非 data:text/html —— data URL 里的中文会被按 latin-1
-    // 解读成乱码（实测 "账号B" 显示为 "è´¦å·B"），title 不可读。
-    //
-    // 绑在 did-finish-load 上而不是 loadURL().then()：后者只在首次加载后跑一次，
-    // 实测存在竞态 —— 有身份的外壳 title 会停在 "about:blank"。
-    // 事件方式对每次加载都生效，且不依赖 promise 时序。
-    const shellTitle = `[shell] ${identity.name}`
-    const setShellTitle = (): void => {
-      if (win.isDestroyed()) return
-      // setTitle 对 BrowserWindow 直接有效，且不需要等 JS 执行
-      win.setTitle(shellTitle)
-      void win.webContents
-        .executeJavaScript(`document.title = ${JSON.stringify(shellTitle)}`)
-        .catch(() => {
-          /* 外壳已销毁或页面尚不可执行脚本，setTitle 已兜底 */
-        })
-    }
-    win.webContents.on('did-finish-load', setShellTitle)
-    // 页面标题被外部改动时也拉回来，避免退化成空 title
-    win.webContents.on('page-title-updated', (e) => {
-      if (win.isDestroyed()) return
-      if (win.webContents.getTitle() !== shellTitle) {
-        e.preventDefault()
-        setShellTitle()
-      }
-    })
-    // 立刻同步设一次，不等任何事件。
-    // 必要性（实测）：about:blank 加载极快，did-finish-load 可能在上面注册
-    // 完成之前就已经触发过，导致该身份的外壳 title 永远停在 "about:blank"。
-    // 现象是并发打开多个身份时，后打开的那个 title 不对。
-    win.setTitle(shellTitle)
-    // 加载完成后再补一次：loadURL 会把 title 重置为 URL 本身
-    void win.webContents.loadURL('about:blank').then(setShellTitle, setShellTitle)
-
-    const layout = (): void => {
-      if (win.isDestroyed()) return
-      const { width, height } = win.getContentBounds()
+    host.contentView.on('bounds-changed', () => {
+      const { width, height } = host.contentView.getBounds()
       chrome.setBounds({ x: 0, y: 0, width, height: CHROME_HEIGHT })
       workspace.layout({
         x: 0,
@@ -485,16 +500,15 @@ class IdentityManager {
         width,
         height: Math.max(0, height - CHROME_HEIGHT)
       })
-    }
-    layout()
-    win.on('resize', layout)
+    })
 
     // ── 顶栏状态同步 ──────────────────────────────────────────────
     const pushState = (): void => {
+      const win = host.window
       if (win.isDestroyed() || chrome.webContents.isDestroyed()) return
       const wc = workspace.current
       if (!wc) return
-      win.setTitle(identity.name + ' — ' + wc.getTitle())
+      if (win !== this.dashboard) win.setTitle(identity.name + ' — ' + wc.getTitle())
       chrome.webContents.send('chrome:state', {
         tabs: workspace.list(),
         theme: this.theme,
@@ -518,17 +532,7 @@ class IdentityManager {
     }
     this.pushers.set(id, pushState)
 
-    win.on('closed', () => {
-      this.windows.delete(id)
-      this.chromes.delete(id)
-      this.workspaces.delete(id)
-      this.pushers.delete(id)
-      workspace.destroy()
-      if (!chrome.webContents.isDestroyed()) chrome.webContents.close()
-      this.emit()
-    })
-
-    win.once('ready-to-show', () => win.show())
+    this.present(id, host)
 
     // 顶栏与内容并行加载
     const chromeHtml =
@@ -536,12 +540,17 @@ class IdentityManager {
         ? `${process.env['ELECTRON_RENDERER_URL']}/chrome.html`
         : join(__dirname, '../renderer/chrome.html')
 
-    await Promise.all([
-      chromeHtml.startsWith('http')
-        ? chrome.webContents.loadURL(chromeHtml)
-        : chrome.webContents.loadFile(chromeHtml),
-      workspace.create(homeUrl)
-    ])
+    try {
+      await Promise.all([
+        chromeHtml.startsWith('http')
+          ? chrome.webContents.loadURL(chromeHtml)
+          : chrome.webContents.loadFile(chromeHtml),
+        workspace.create(homeUrl)
+      ])
+    } catch (error) {
+      if (this.hosts.get(id) === host) this.closeWindow(id)
+      throw error
+    }
 
     // 顶栏 title 带上身份名，便于在 CDP target 列表里区分是哪个身份的框架页
     // （否则多身份的顶栏 title 全是 "导航栏"，排查时无法分辨）。
@@ -565,9 +574,26 @@ class IdentityManager {
     return this.list().find((x) => x.id === id)!
   }
 
+  private dispose(id: string): void {
+    const host = this.hosts.get(id)
+    if (!host) return
+    this.hosts.delete(id)
+    host.unmount()
+    if (this.active === id) this.active = null
+    this.pushers.delete(id)
+    const chrome = this.chromes.get(id)
+    this.chromes.delete(id)
+    const workspace = this.workspaces.get(id)
+    this.workspaces.delete(id)
+    workspace?.destroy()
+    if (chrome && !chrome.webContents.isDestroyed()) chrome.webContents.close()
+    this.emit()
+  }
+
   closeWindow(id: string): void {
-    const win = this.windows.get(id)
-    if (win && !win.isDestroyed()) win.close()
+    const win = this.hosts.get(id)?.window
+    if (win && win !== this.dashboard && !win.isDestroyed()) win.close()
+    else this.dispose(id)
   }
 
   // ── 代理 ────────────────────────────────────────────────────────
@@ -718,7 +744,7 @@ class IdentityManager {
   }
 
   closeAll(): void {
-    for (const id of [...this.windows.keys()]) this.closeWindow(id)
+    for (const id of [...this.hosts.keys()]) this.closeWindow(id)
   }
 
   /** 由顶栏 webContents 反查它属于哪个身份 */

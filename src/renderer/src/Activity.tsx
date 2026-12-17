@@ -1,3 +1,4 @@
+import { Select } from './Select'
 import { useState } from 'react'
 import type { Dashboard } from '../../shared/sessions'
 import type { IdentityState } from '../../preload/types'
@@ -60,18 +61,18 @@ export function Activity({
         <span className="count">{rows.length}</span>
       </h2>
       <div className="row filters">
-        <select
+        <Select
           value={identity}
-          aria-label={zh ? '按身份筛选' : 'Filter by identity'}
-          onChange={(e) => setIdentity(e.target.value)}
-        >
-          <option value="">{zh ? '全部身份' : 'All identities'}</option>
-          {identities.map((i) => (
-            <option key={i.id} value={i.id}>
-              {i.name}
-            </option>
-          ))}
-        </select>
+          label={zh ? '按身份筛选' : 'Filter by identity'}
+          onChange={(next) => {
+            setIdentity(next)
+            setLimit(60)
+          }}
+          options={[
+            { value: '', label: zh ? '全部身份' : 'All identities' },
+            ...identities.map((item) => ({ value: item.id, label: item.name }))
+          ]}
+        />
         <input
           type="search"
           value={query}

@@ -1,3 +1,4 @@
+import { Select } from './Select'
 import { parseProxyInput } from '../../main/proxy'
 import { useState } from 'react'
 import type { ProxyState, ProxyTestResult, ProxyInput } from '../../preload/types'
@@ -92,15 +93,19 @@ export function ProxyPanel({
 
       <div className="proxy-form" onInput={() => setResult(null)}>
         <div className="row">
-          <select
+          <Select
             value={scheme}
-            onChange={(e) => setScheme(e.target.value as ProxyState['scheme'])}
-            aria-label={t.proxyScheme}
-          >
-            <option value="http">HTTP</option>
-            <option value="https">HTTPS</option>
-            <option value="socks5">SOCKS5</option>
-          </select>
+            label={t.proxyScheme}
+            onChange={(next) => {
+              setScheme(next as ProxyState['scheme'])
+              setResult(null)
+            }}
+            options={[
+              { value: 'http', label: 'HTTP' },
+              { value: 'https', label: 'HTTPS' },
+              { value: 'socks5', label: 'SOCKS5' }
+            ]}
+          />
           <input
             aria-label={t.proxyHost}
             placeholder={t.proxyHost}

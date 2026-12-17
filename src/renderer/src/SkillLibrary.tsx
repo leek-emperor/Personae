@@ -46,7 +46,7 @@ export function SkillLibrary({
         <ol>
           {[
             t('打开起始页', 'Open your page'),
-            t('在同一标签页操作', 'Record in one tab'),
+            t('跨标签页操作', 'Work across tabs'),
             t('检查步骤并保存', 'Review and save')
           ].map((label, index) => (
             <li key={label}>
@@ -57,8 +57,8 @@ export function SkillLibrary({
         </ol>
         <p>
           {t(
-            '仅记录主页面的点击与表单操作。输入值不会保存。',
-            'Only clicks and forms in the main document are recorded. Input values stay private.'
+            '可在当前身份内切换标签页。只记录网页主文档的点击与表单操作，输入值不会保存。',
+            'Switch tabs within this identity. Only main-document clicks and form actions are captured. Input values are not saved.'
           )}
         </p>
         <button className="primary" onClick={start}>

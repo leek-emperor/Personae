@@ -1,8 +1,8 @@
-# Personae 0.3
+# Personae 0.4
 
-[English](README.md) · [接入手册](packages/personae-mcp/README.md) · [录制指南](docs/recording.md) · [自托管中继](scripts/remote/README.md) · [验收记录](docs/v0.3.md)
+[English](README.md) · [接入手册](packages/personae-mcp/README.md) · [录制指南](docs/recording.md) · [自托管中继](scripts/remote/README.md) · [0.3 验收记录](docs/v0.3.md)
 
-用不同身份登录同一网站，把指定窗口交给 Agent。工作台显示谁在操作、何时需要人工接管。下图使用演示身份和模拟客户端名称。
+身份默认在主窗口内打开。通过顶栏切换身份，选择「独立窗口」拆出，再用「移回主窗口」恢复内嵌。页面和表单会保留。录制过程中可跨标签页操作，点击「返回录制」检查步骤。
 
 ![工作台和外观设置](docs/workspace.webp)
 

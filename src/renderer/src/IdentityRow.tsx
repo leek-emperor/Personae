@@ -160,6 +160,7 @@ export function IdentityRow({
           )}
         </div>
         <div className={'ws-availability' + (item.isOpen ? ' live' : '')}>
+          {item.detached && (zh ? '独立窗口 · ' : 'Detached · ')}
           {item.isOpen
             ? item.tabs.length + (zh ? ' 个标签页' : item.tabs.length === 1 ? ' tab' : ' tabs')
             : t.idle}

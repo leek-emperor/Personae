@@ -1,3 +1,4 @@
+import { RecordingTab, RecordingTabs } from './RecordingTab'
 import { useState } from 'react'
 import type { Skill, RecordedStep } from '../../shared/recording'
 import type { Invoke, Perform, Translate } from './SkillLibrary'
@@ -71,6 +72,7 @@ export function SkillEditor({
         )}{' '}
         <code>{draft.startUrl}</code>
       </p>
+      <RecordingTabs steps={draft.steps} t={t} />
       {!draft.steps.length && (
         <p>
           {t(
@@ -83,6 +85,7 @@ export function SkillEditor({
         <div className="rec-step" key={i}>
           <div>
             <b>
+              <RecordingTab step={s} t={t} />
               {i + 1} · {actions[s.action]} {s.label}
             </b>
             <small>{s.origin}</small>

@@ -1,0 +1,45 @@
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tw-animate-css';
+@import 'tailwindcss/utilities.css' source(none);
+@source "../components/ui";
+@source "../Select.tsx";
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* Share desktop colors with shadcn/ui and portalled menus. */
+@theme inline {
+  --color-background: var(--panel);
+  --color-foreground: var(--fg);
+  --color-primary: var(--acc);
+  --color-primary-foreground: var(--accent-fg);
+  --color-secondary: var(--panel-2);
+  --color-secondary-foreground: var(--fg-2);
+  --color-muted: var(--panel-2);
+  --color-muted-foreground: var(--dim);
+  --color-popover: var(--panel);
+  --color-popover-foreground: var(--fg);
+  --color-accent: var(--tint);
+  --color-accent-foreground: var(--fg);
+  --color-destructive: var(--bad);
+  --color-input: var(--line-strong);
+  --color-border: var(--line);
+  --color-ring: var(--acc);
+  --radius-md: var(--r);
+  --radius-lg: var(--r-lg);
+}
+@layer base {
+  [data-slot] {
+    border: 0 solid var(--line);
+    font: inherit;
+    color: inherit;
+  }
+  :is(button, input)[data-slot] {
+    padding: 0;
+    background: transparent;
+  }
+  [data-slot='button'],
+  [data-slot='select-trigger'],
+  [data-slot='checkbox'] {
+    cursor: pointer;
+  }
+}

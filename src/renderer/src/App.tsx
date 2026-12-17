@@ -258,7 +258,7 @@ function App(): React.JSX.Element {
             <p>
               {view === 'workspace'
                 ? zh
-                  ? `已打开 ${open} 个窗口 · ${sessions.length} 个控制会话`
+                  ? `已打开 ${open} 个身份 · ${sessions.length} 个控制会话`
                   : `${open} open · ${sessions.length} session${sessions.length === 1 ? '' : 's'}`
                 : view === 'activity'
                   ? zh
@@ -323,8 +323,8 @@ function App(): React.JSX.Element {
                     </strong>
                     <p>
                       {zh
-                        ? '填写名称和常用网址，打开窗口登录。每个身份独立保存登录状态。'
-                        : 'Enter a name and website, then open its window to sign in. Each identity keeps its own sign-in.'}
+                        ? '填写名称和常用网址，打开身份登录。每个身份独立保存登录状态。'
+                        : 'Enter a name and website, then open it to sign in. Each identity keeps its own sign-in.'}
                     </p>
                   </div>
                   <button onClick={() => jump('connect')}>

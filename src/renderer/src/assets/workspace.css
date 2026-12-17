@@ -3,7 +3,7 @@
   margin-bottom: 14px;
 }
 .ws-heading h2 {
-  font-size: 16px;
+  font-size: var(--text-heading);
   margin: 0;
   font-weight: 600;
 }
@@ -19,21 +19,11 @@
 .ws-heading:last-child {
   margin-bottom: 0;
 }
-.ws-filter select {
-  background: var(--bg);
-  border: 1px solid var(--line);
-  color: var(--fg-2);
-  font: inherit;
-  font-size: 13px;
-  max-width: 180px;
-  padding: 8px 11px;
-  border-radius: 6px;
-}
 .ws-select {
   display: inline-flex;
   gap: 8px;
   align-items: center;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--fg-2);
   cursor: pointer;
   min-width: 0;
@@ -62,7 +52,7 @@
 .ws-bulk strong {
   margin-right: auto;
   color: var(--acc);
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .ws-warning,
 .ws-item .ws-login {
@@ -83,7 +73,7 @@
   border-radius: 6px;
   padding: 8px 10px;
   background: var(--bg-2);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--fg-2);
   overflow-wrap: anywhere;
 }
@@ -106,7 +96,7 @@
 .ws-line small,
 .ws-account small {
   color: var(--dim);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .ws-session code:empty {
   display: none;
@@ -118,7 +108,7 @@
   margin-top: 12px;
 }
 .ws-settings summary {
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .ws-settings details[open] > summary {
   margin-bottom: 10px;
@@ -130,7 +120,7 @@
   align-items: end;
 }
 .ws-fields label {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--fg-2);
 }
 .ws-fields input {
@@ -146,7 +136,7 @@
 .ws-line {
   border-bottom: 1px solid var(--line);
   padding: 7px 0;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 .ws-line > span {
   flex: 1 1 130px;
@@ -157,7 +147,7 @@
 .ws-settings dl > div {
   display: flex;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 .ws-settings dt {
   width: 84px;
@@ -196,17 +186,16 @@
   margin: 0;
   gap: 8px;
 }
-.ws-filter select,
 .ws-search input {
   background: var(--panel);
   min-width: 0;
-  height: 37px;
+  height: var(--control-height);
   border: 1px solid var(--line-strong);
   border-radius: 6px;
 }
-.ws-filter select {
+.ws-filter .select-trigger {
   flex: 0 1 auto;
-  cursor: pointer;
+  max-width: 180px;
 }
 .ws-search {
   position: relative;
@@ -255,11 +244,11 @@
 }
 .ws-bulk button {
   padding: 4px 8px;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 .ws-bulk [role='status'] {
   color: var(--acc);
-  font-size: 12px;
+  font-size: var(--text-small);
   overflow-wrap: anywhere;
 }
 .ws-select input[type='checkbox'] {
@@ -341,11 +330,11 @@
   white-space: nowrap;
 }
 .ws-title strong {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 640;
 }
 .ws-tag {
-  font-size: 11px;
+  font-size: var(--text-caption);
   padding: 2px 6px;
   border-radius: 4px;
   background: var(--bg-2);
@@ -355,7 +344,7 @@
 .ws-meta,
 .ws-availability,
 .ws-profile small {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--dim);
 }
 .ws-meta {
@@ -435,7 +424,7 @@
 }
 .ws-session button,
 .ws-line button {
-  font-size: 12px;
+  font-size: var(--text-small);
   padding: 5px 10px;
 }
 dialog.ws-settings {
@@ -513,7 +502,7 @@ dialog.ws-settings {
 .ws-settings .proxy-form p,
 .ws-settings .hint {
   color: var(--fg-2);
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 .ws-settings .proxy-form .proxy-warn {
   color: var(--warn);
@@ -551,7 +540,7 @@ dialog.ws-settings {
   .ws-search {
     flex-basis: 100%;
   }
-  .ws-filter select {
+  .ws-filter .select-trigger {
     flex: 1;
     max-width: none;
     padding: 6px;

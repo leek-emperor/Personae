@@ -1,3 +1,4 @@
+import { RecordingTab, RecordingTabs } from './RecordingTab'
 import { SkillEditor } from './SkillEditor'
 import { SkillLibrary } from './SkillLibrary'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -145,6 +146,7 @@ export default function Recorder({
     }
   }
   const editing = !!draft
+  const multiTab = selected?.steps.some((step) => (step.tab ?? 1) > 1)
   useEffect(() => {
     if (visible) modal.current?.scrollTo(0, 0)
   }, [visible, selected, editing, status.draft])
@@ -226,12 +228,14 @@ export default function Recorder({
                     <h3>{selected.title}</h3>
                     <p>{selected.description}</p>
                     <code>{selected.startUrl}</code>
+                    <RecordingTabs steps={selected.steps} t={t} />
                     <details className="rec-plan">
                       <summary>
                         {t('查看执行步骤', 'Preview actions')} · {selected.steps.length}
                       </summary>
                       {selected.steps.map((step, i) => (
                         <p key={i} className={i + 1 === from ? 'rec-current' : ''}>
+                          <RecordingTab step={step} t={t} />
                           {i + 1}. {actions[step.action]}{' '}
                           {step.param || step.label || step.selector} · {step.origin}
                         </p>
@@ -267,12 +271,20 @@ export default function Recorder({
                       />
                     </label>
                     <p>
+                      {multiTab && selected.steps[from - 1] && (
+                        <RecordingTab step={selected.steps[from - 1]} t={t} />
+                      )}
                       {from === 1
                         ? t('将从技能起始页执行。', 'Starts at the recorded URL.')
-                        : t(
-                            '将从当前页面继续，请先核对已完成的操作，避免重复提交。',
-                            'Continues from the current page. Verify previous actions to avoid duplicate submissions.'
-                          )}
+                        : multiTab
+                          ? t(
+                              '跨标签页续播需要保留上次回放的标签页。请先核对已完成的操作，避免重复提交。',
+                              'Keep the tabs from the last run open to resume. Verify previous actions to avoid duplicate submissions.'
+                            )
+                          : t(
+                              '将从当前页面继续，请先核对已完成的操作，避免重复提交。',
+                              'Continues from the current page. Verify previous actions to avoid duplicate submissions.'
+                            )}
                     </p>
                     {result && (
                       <p role="status">
@@ -346,14 +358,15 @@ export default function Recorder({
                     <p>
                       {status.active
                         ? t(
-                            '切换到刚才的标签页，像平常一样操作。完成后回到这里停止录制，最长 15 分钟、100 步。',
-                            'Work in the original tab. Come back here to stop. Limit 15 minutes or 100 steps.'
+                            '在此身份内打开或切换标签页即可继续录制。完成后点击下方「停止并检查」。最多 15 分钟、100 步。',
+                            'Open or switch tabs within this identity. Choose Stop & review below when done. Limit 15 minutes or 100 steps.'
                           )
                         : t('录制已停止。', 'Recording stopped.') + ' ' + status.reason}
                     </p>
                     <progress value={status.count} max={100} />
                     {status.preview?.map((step, i) => (
                       <div className="rec-step" key={i}>
+                        <RecordingTab step={step} t={t} />
                         {status.count - (status.preview?.length ?? 0) + i + 1} ·{' '}
                         {actions[step.action]} {step.param || step.label}{' '}
                         <small>{step.origin}</small>
@@ -431,7 +444,25 @@ function explain(reason: string, t: (zh: string, en: string) => string): string 
     case 'MANUAL_STEP':
       return t('请在网页中手动操作。', 'Complete this step on the page.')
     case 'TAB_CHANGED':
-      return t('原标签页已关闭或切换。', 'The active tab changed.')
+      return t(
+        '执行中切换了标签页。请核对已完成的操作。',
+        'The active tab changed. Check completed actions.'
+      )
+    case 'TAB_MISSING':
+      return t(
+        '找不到上次回放的标签页。请先核对已完成的操作，确认安全后再从头开始。',
+        'A tab from the last run is missing. Review previous actions before restarting.'
+      )
+    case 'POPUP_MISSING':
+      return t(
+        '未检测到新页面，请检查上一步或弹窗拦截设置。',
+        'No new tab appeared. Check the preceding action and popup settings.'
+      )
+    case 'TAB_AMBIGUOUS':
+      return t(
+        '多个标签页匹配，请核对并保留正确的页面。',
+        'Several tabs match. Check which page to keep.'
+      )
     case 'WRONG_ORIGIN':
       return t('请核对网站域名。', 'Check the website origin.')
     case 'VERIFY_PAGE':

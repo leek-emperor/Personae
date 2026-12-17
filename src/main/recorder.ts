@@ -1,3 +1,4 @@
+import { identityChanged } from './events'
 import { dialog, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFile, stat, writeFile } from 'node:fs/promises'
@@ -39,72 +40,172 @@ function pageScript(
   return page.executeJavaScriptInIsolatedWorld(1093, [{ code }])
 }
 
+type CaptureTarget = ReturnType<typeof identityManager.recordingPages>[number]
+const observers = new Map<string, () => void>()
+let watching = false
+
 async function start(id: string): Promise<void> {
   if (captures.has(id) || running.has(id)) throw Error('RECORDER_BUSY')
-  const page = identityManager.page(id)
-  const key = randomUUID()
+  const root = identityManager.page(id)
   const skill: Skill = {
     skillId: '',
     title: '',
     description: '',
-    startUrl: cleanStartUrl(page.getURL()),
+    startUrl: cleanStartUrl(root.getURL()),
     steps: []
   }
+  const cleanup = new Map<WebContents, () => void>()
+  const tabs = new Map<string, Pick<RecordedStep, 'tab' | 'tabUrl' | 'openedBy' | 'popup'>>([
+    ['tab-' + root.id, { tab: 1 }]
+  ])
+  const initial = new Set(identityManager.recordingPages(id).map((t) => t.page.id))
   let fields = 0
-  function receive(event: Electron.Event<Electron.WebContentsConsoleMessageEventParams>): void {
-    if (!event.message.startsWith(key) || event.message.length > 4096 || !capture.active) return
-    try {
-      const step: RecordedStep = JSON.parse(event.message.slice(key.length))
-      const prev = skill.steps.at(-1)
-      // Consecutive keystrokes become a single parameter. No values are sampled.
-      if (
-        (step.action === 'fill' || step.action === 'manual' || step.action === 'select') &&
-        prev?.origin === step.origin &&
-        prev?.selector === step.selector &&
-        prev?.action === step.action
-      )
-        return
-      if (step.action === 'fill' || step.action === 'select') step.param = 'field' + ++fields
-      skill.steps.push(cleanStep(step))
-      if (skill.steps.length >= 100) finish('LIMIT')
-    } catch {
-      finish('UNSUPPORTED_STEP')
-    }
-  }
   const capture = { skill, active: true, reason: '', stop: () => finish('') }
   function finish(reason: string): void {
     if (!capture.active) return
     capture.active = false
+    identityChanged()
     capture.reason = reason
     clearTimeout(deadline)
+    observers.delete(id)
+    for (const release of cleanup.values()) release()
+    cleanup.clear()
     notifyEnd?.(id)
-    page.off('dom-ready', attach)
-    page.off('console-message', receive)
-    page.off('destroyed', closed)
-    if (!page.isDestroyed()) void pageScript(page, { stop: true }).catch(() => {})
   }
-  function closed(): void {
-    finish('CLOSED')
-  }
-  function attach(): void {
-    if (!/^https?:/.test(page.getURL())) {
-      finish('UNSUPPORTED_PAGE')
-      return
+
+  async function observe({ page, opener, popup }: CaptureTarget): Promise<void> {
+    const key = randomUUID()
+    const handle = 'tab-' + page.id
+    function receive(event: Electron.Event<Electron.WebContentsConsoleMessageEventParams>): void {
+      if (!event.message.startsWith(key) || event.message.length > 4096 || !capture.active) return
+      try {
+        let binding = tabs.get(handle)
+        if (!binding) {
+          const openedBy = !initial.has(page.id) && opener ? tabs.get(opener)?.tab : undefined
+          binding = { tab: tabs.size + 1, tabUrl: cleanStartUrl(page.getURL()), openedBy, popup }
+          tabs.set(handle, binding)
+        }
+        const step: RecordedStep = { ...JSON.parse(event.message.slice(key.length)), ...binding }
+        const prev = skill.steps.at(-1)
+        if (
+          (step.action === 'fill' || step.action === 'manual' || step.action === 'select') &&
+          prev &&
+          prev.tab === step.tab &&
+          prev.origin === step.origin &&
+          prev.selector === step.selector &&
+          prev.action === step.action
+        )
+          return
+        if (step.action === 'fill' || step.action === 'select') step.param = 'field' + ++fields
+        skill.steps.push(cleanStep(step))
+        if (skill.steps.length >= 100) finish('LIMIT')
+      } catch {
+        finish('UNSUPPORTED_STEP')
+      }
     }
-    void pageScript(page, { start: key }).catch(() => finish('LOAD_FAILED'))
+    async function attach(): Promise<void> {
+      if (!/^https?:/.test(page.getURL())) return
+      try {
+        await pageScript(page, { start: key })
+      } catch {
+        if (!page.isDestroyed() && !page.isLoadingMainFrame()) finish('LOAD_FAILED')
+      }
+    }
+    function closed(): void {
+      cleanup.delete(page)
+      queueMicrotask(sync)
+    }
+    cleanup.set(page, () => {
+      page.off('dom-ready', attach)
+      page.off('destroyed', closed)
+      page.off('console-message', receive)
+      if (!page.isDestroyed()) void pageScript(page, { stop: true }).catch(() => {})
+    })
+    page.on('console-message', receive)
+    page.on('dom-ready', attach)
+    page.once('destroyed', closed)
+    // A suspended background page cannot answer until it thaws. Only
+    // readiness of the starting tab should block the recording controls.
+    if (page === root) await attach()
+    else if (!page.isLoadingMainFrame()) void attach()
+  }
+  function sync(): Promise<void[]> {
+    if (!capture.active) return Promise.resolve([])
+    const pages = identityManager.recordingPages(id)
+    if (!pages.length) finish('CLOSED')
+    return Promise.all(pages.filter((t) => !cleanup.has(t.page)).map(observe))
+  }
+  if (!watching) {
+    identityManager.onChange(() => {
+      for (const observe of observers.values()) observe()
+    })
+    watching = true
   }
   const deadline = setTimeout(() => finish('TIMEOUT'), 15 * 60 * 1000)
   captures.set(id, capture)
-  page.on('console-message', receive)
-  page.on('dom-ready', attach)
-  page.once('destroyed', closed)
-  try {
-    await pageScript(page, { start: key })
-  } catch {
-    finish('LOAD_FAILED')
+  identityChanged()
+  observers.set(id, sync)
+  await sync()
+  if (!capture.active) {
     captures.delete(id)
-    throw Error('LOAD_FAILED')
+    throw Error(capture.reason)
   }
+}
+
+// Save only page identifiers, never WebContents or parameters. Existing tabs are
+// excluded from child matching, even if they have the same origin and opener.
+type Bindings = { skill: string; pages: Map<number, number>; initial: Set<number> }
+const resumes = new Map<string, Bindings>()
+
+async function resolveTab(
+  id: string,
+  step: RecordedStep,
+  state: Bindings,
+  check: () => void
+): Promise<WebContents> {
+  const tab = step.tab ?? 1
+  const bound = state.pages.get(tab)
+  const pages = (): CaptureTarget[] => identityManager.recordingPages(id)
+  let target = pages().find((t) => t.page.id === bound)
+  if (bound === undefined && step.tabUrl) {
+    if (step.openedBy) {
+      const parent = state.pages.get(step.openedBy)
+      if (parent === undefined) throw Error('TAB_MISSING')
+      const deadline = Date.now() + 5000
+      while (!target && Date.now() < deadline) {
+        check()
+        const assigned = new Set(state.pages.values())
+        const candidates = pages().filter(
+          (t) =>
+            t.opener === 'tab-' + parent &&
+            !!t.popup === !!step.popup &&
+            !state.initial.has(t.page.id) &&
+            !assigned.has(t.page.id) &&
+            /^https?:/.test(t.page.getURL()) &&
+            cleanStartUrl(t.page.getURL()) === step.tabUrl
+        )
+        if (candidates.length > 1) throw Error('TAB_AMBIGUOUS')
+        target = candidates[0]
+        if (!target) await wait(100)
+      }
+      if (!target) throw Error(step.popup ? 'POPUP_MISSING' : 'TAB_MISSING')
+    } else {
+      check()
+      const created = (await identityManager.command('create_tab', {
+        identity: id,
+        url: step.tabUrl
+      })) as { tabId: string }
+      target = pages().find((t) => 'tab-' + t.page.id === created.tabId)
+    }
+  }
+  if (!target) throw Error('TAB_MISSING')
+  state.pages.set(tab, target.page.id)
+  check()
+  if (target.popup) target.page.focus()
+  else if (target.page !== identityManager.page(id)) {
+    await identityManager.command('activate_tab', { identity: id, target: 'tab-' + target.page.id })
+  }
+  return target.page
 }
 
 async function replay(
@@ -140,6 +241,8 @@ async function replay(
       .map((step, i) =>
         [
           i + from,
+          (zh ? '标签 ' : 'Tab ') + (step.tab ?? 1),
+          step.tabUrl ?? '',
           step.origin,
           step.action,
           step.label || step.selector.slice(-80),
@@ -169,10 +272,40 @@ async function replay(
     if (progress.stopped) return { ok: false, completed: 0, reason: 'CANCELLED' }
     if (page.isDestroyed() || page !== identityManager.page(id))
       return { ok: false, completed: 0, failedAt: from, reason: 'TAB_CHANGED' }
+    const multi = skill.steps.some((s) => (s.tab ?? 1) > 1)
+    const fingerprint = JSON.stringify(skill)
+    const previous = resumes.get(id)
+    if (multi && from > 1 && previous?.skill !== fingerprint)
+      return { ok: false, completed: 0, failedAt: from, reason: 'TAB_MISSING' }
+    const state: Bindings =
+      multi && from > 1 && previous
+        ? previous
+        : {
+            skill: fingerprint,
+            pages: new Map([[1, page.id]]),
+            initial: new Set(identityManager.recordingPages(id).map((t) => t.page.id))
+          }
+    if (multi) resumes.set(id, state)
+    else resumes.delete(id)
+    const check = (): void => {
+      guard()
+      if (progress.stopped) throw Error('STOPPED')
+    }
     if (from === 1 && page.getURL() !== skill.startUrl) await page.loadURL(skill.startUrl)
     let completed = 0
     for (const step of remaining) {
       progress.step = from + completed
+      let target: WebContents
+      try {
+        target = multi ? await resolveTab(id, step, state, check) : page
+      } catch (err) {
+        return {
+          ok: false,
+          completed,
+          failedAt: progress.step,
+          reason: err instanceof Error ? err.message : 'TAB_MISSING'
+        }
+      }
       let reason = step.action === 'manual' ? 'MANUAL_STEP' : 'WAIT'
       const deadline = Date.now() + 5000
       while (reason === 'WAIT' && Date.now() < deadline) {
@@ -181,16 +314,40 @@ async function replay(
           reason = 'STOPPED'
           break
         }
-        if (page.isDestroyed() || page !== identityManager.page(id)) {
+        if (
+          target.isDestroyed() ||
+          (step.popup
+            ? !identityManager.recordingPages(id).some((t) => t.page === target)
+            : target !== identityManager.page(id))
+        ) {
           reason = 'TAB_CHANGED'
           break
         }
-        if (page.isLoadingMainFrame()) {
+        if (target.isLoadingMainFrame()) {
           await wait(100)
           continue
         }
         try {
-          reason = await pageScript(page, { step, value: step.param ? params[step.param] : '' })
+          const nativeClick =
+            step.action === 'click' &&
+            remaining
+              .slice(completed + 1)
+              .some((s) => s.openedBy === (step.tab ?? 1) && !state.pages.has(s.tab!))
+          reason = await pageScript(target, {
+            step,
+            value: step.param ? params[step.param] : '',
+            nativeClick
+          })
+          if (reason.startsWith('POINT:')) {
+            check()
+            if (target.isDestroyed() || (!step.popup && target !== identityManager.page(id)))
+              throw Error('TAB_CHANGED')
+            const [x, y] = JSON.parse(reason.slice(6))
+            target.focus()
+            target.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
+            target.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
+            reason = 'OK'
+          }
         } catch {
           // The document may have navigated during the click. Never retry an uncertain mutation.
           reason = 'VERIFY_PAGE'
@@ -207,6 +364,7 @@ async function replay(
       completed++
       await wait(180)
     }
+    resumes.delete(id)
     return { ok: true, completed }
   } finally {
     running.delete(id)
@@ -269,6 +427,7 @@ export async function recorderCommand(
       return saveSkill(args.skill as Skill)
     case 'record_delete':
       await removeSkill(args.skillId)
+      resumes.delete(id)
       return { deleted: true }
     case 'record_export': {
       const skill = await readSkill(args.skillId)

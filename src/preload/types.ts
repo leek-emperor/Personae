@@ -36,6 +36,7 @@ export type IdentityState = IdentityPreferences & {
   homeUrl: string
   createdAt: number
   partition: string
+  detached: boolean
   isOpen: boolean
   targetId: string | null
   currentUrl: string | null

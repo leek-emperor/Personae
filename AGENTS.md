@@ -19,3 +19,8 @@ Personae 为 Codex 和 Claude Code 提供可接管的浏览器。模型调用和
 - 代码改动运行 `npm run typecheck` 和 `npm run lint`。优先复用现有检查，只为容易复发的边界问题补回归用例。
 - 涉及桥接、会话或页面执行时，在图形桌面运行 `npm run build` 后执行 `node scripts/smoke.mjs`。该脚本使用临时身份和本地网页。
 - 界面改动用 `pnpm dev` 走通受影响的操作，检查中英文、深浅色和最小窗口宽度。区分配置已写入、MCP 已连接和真实任务已完成。
+
+## 桌面界面
+
+- 基础控件复用 `src/renderer/src/components/ui` 中的 shadcn/ui 组件。主题映射集中在 `src/renderer/src/assets/theme.css`，用已有的 `radix-ui` 聚合依赖。原生 dialog 内的下拉菜单要挂载到当前 dialog。
+- 窗口切换应移动现有 IdentityHost，保留标签页和表单状态。涉及窗口或录制时，验证录制中拆出和移回，再回到起始标签页执行回放。

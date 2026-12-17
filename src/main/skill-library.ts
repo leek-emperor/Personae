@@ -37,6 +37,21 @@ export function cleanStep(step: RecordedStep): RecordedStep {
   )
     throw Error('INVALID_STEP')
   const result: RecordedStep = { action, selector, origin, label }
+  const { tab, tabUrl, openedBy, popup } = step
+  if (tab !== undefined) {
+    if (!Number.isSafeInteger(tab) || tab < 1 || tab > 101) throw Error('INVALID_TAB')
+    result.tab = tab
+  }
+  if (tab && tab > 1) {
+    if (typeof tabUrl !== 'string') throw Error('INVALID_TAB')
+    result.tabUrl = cleanStartUrl(tabUrl)
+    if (openedBy !== undefined) {
+      if (!Number.isSafeInteger(openedBy) || openedBy < 1 || openedBy >= tab)
+        throw Error('INVALID_TAB')
+      result.openedBy = openedBy
+      if (popup === true) result.popup = true
+    }
+  }
   if (action === 'fill' || action === 'select') {
     if (
       typeof param !== 'string' ||
@@ -64,12 +79,20 @@ export function validate(skill: Skill): Skill {
     steps.length > 100
   )
     throw Error('INVALID_SKILL')
+  const cleaned = steps.map(cleanStep)
+  const bindings = new Map<number, string>()
+  for (const step of cleaned) {
+    if (!step.tab || step.tab === 1) continue
+    const binding = JSON.stringify([step.tabUrl, step.openedBy, step.popup])
+    if (bindings.has(step.tab) && bindings.get(step.tab) !== binding) throw Error('INVALID_TAB')
+    bindings.set(step.tab, binding)
+  }
   return {
     skillId,
     title: title.trim(),
     description: description.trim(),
     startUrl: cleanStartUrl(startUrl),
-    steps: steps.map(cleanStep)
+    steps: cleaned
   }
 }
 
@@ -129,6 +152,9 @@ export function markdown(skill: Skill): string {
     ...skill.steps.map((step, i) =>
       [
         i + 1 + '.',
+        step.tab && 'Tab ' + step.tab,
+        step.tabUrl && '(' + step.tabUrl + ')',
+        step.openedBy && 'opened by tab ' + step.openedBy,
         step.action,
         step.label && escape(step.label),
         step.origin,

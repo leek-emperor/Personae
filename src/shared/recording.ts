@@ -1,4 +1,9 @@
 export type RecordedStep = {
+  /** Logical page bindings, never Electron IDs. Missing tab denotes legacy tab 1. */
+  tab?: number
+  tabUrl?: string
+  openedBy?: number
+  popup?: boolean
   action: 'click' | 'fill' | 'select' | 'enter' | 'manual'
   origin: string
   selector: string
