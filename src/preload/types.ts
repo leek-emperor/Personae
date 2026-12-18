@@ -61,7 +61,10 @@ export type CdpTarget = {
   url: string
 }
 
+export type ExtraClient = 'dsh' | 'pi' | 'opencode'
+export type ClientSetup = { path: string; snippet: string; installed: boolean }
 export type McpSetupInfo = {
+  clients: Record<ExtraClient, ClientSetup>
   nodeRuntime: string
   scriptPath: string
   agentBrowser: string
@@ -101,6 +104,7 @@ export type Api = {
   }
   mcp: {
     info: () => Promise<McpSetupInfo>
+    installClient: (key: ExtraClient) => Promise<InstallResult>
     installClaude: () => Promise<InstallResult>
     installCodex: () => Promise<InstallResult>
   }

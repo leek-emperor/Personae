@@ -1,21 +1,15 @@
-import type { McpSetupInfo, IdentityState } from '../../preload/types'
+import type { IdentityState } from '../../preload/types'
 import type { Lang } from './i18n'
 
 /** Let the local MCP server provide live names and schemas after setup. */
 export function buildAgentPrompt(
-  mcp: McpSetupInfo,
   identities: IdentityState[],
   lang: Lang,
-  client: 'codex' | 'claude'
+  title: string,
+  path: string,
+  snippet: string
 ): string {
-  const config =
-    client === 'codex'
-      ? `Codex · ${mcp.codexConfigPath}
-
-${mcp.codexToml}`
-      : `Claude Code
-
-${mcp.claudeCommand}`
+  const config = `${title} · ${path}\n\n${snippet}`
   if (lang === 'zh') {
     return `请连接本机运行的 Personae 多身份浏览器。使用下方配置，保留其他配置项。使用应用自带的运行时。
 

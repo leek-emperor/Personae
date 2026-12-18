@@ -1,3 +1,4 @@
+import type { ExtraClient } from './types'
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
@@ -25,6 +26,7 @@ const api = {
   },
   mcp: {
     info: () => ipcRenderer.invoke('mcp:info'),
+    installClient: (key: ExtraClient) => ipcRenderer.invoke('mcp:installClient', key),
     installClaude: () => ipcRenderer.invoke('mcp:installClaude'),
     installCodex: () => ipcRenderer.invoke('mcp:installCodex')
   },

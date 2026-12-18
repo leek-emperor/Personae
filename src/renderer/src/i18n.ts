@@ -73,7 +73,7 @@ const zh = {
   restartCodex: ' — 重启 Codex 生效',
   installFailed: (e: string) => `失败：${e}`,
   selfServeTitle: '让 agent 自己接入',
-  selfServeHint: '把下面这段发给 Codex 或 Claude Code。按照提示完成配置，重启客户端并验证连接。',
+  selfServeHint: '把下面这段发给所选 Agent。按照提示完成配置，重启客户端并验证连接。',
   copyPrompt: '复制这段 prompt',
   copiedGoPaste: '已复制，去粘给 agent',
   detailsSummary: '接入细节与手工配置内容',
@@ -184,7 +184,7 @@ const en: Dict = {
   installFailed: (e: string) => `Failed: ${e}`,
   selfServeTitle: 'Let the agent connect itself',
   selfServeHint:
-    'Send the whole block below to Codex or Claude Code. Follow the prompts to set up the client, restart it and verify the connection.',
+    'Send the whole block below to the selected agent. Follow the prompts to set up the client, restart it and verify the connection.',
   copyPrompt: 'Copy this prompt',
   copiedGoPaste: 'Copied — paste it to your agent',
   detailsSummary: 'Connection details and manual config',

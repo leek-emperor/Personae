@@ -19,6 +19,8 @@ import {
 } from './agent-bridge'
 import {
   getMcpSetupInfo,
+  extraClientInfo,
+  installClient,
   installCodexConfig,
   isCodexConfigured,
   installClaudeConfig,
@@ -145,10 +147,12 @@ function registerIpc(): void {
   // ── MCP 一键配置：用户无需装 Node / agent-browser ──────────────
   ipcMain.handle('mcp:info', async () => ({
     ...getMcpSetupInfo(),
+    clients: await extraClientInfo(),
     claudeInstalled: await isClaudeConfigured(),
     codexInstalled: await isCodexConfigured()
   }))
 
+  ipcMain.handle('mcp:installClient', (_event, key) => installClient(key))
   ipcMain.handle('mcp:installClaude', () => installClaudeConfig())
   ipcMain.handle('mcp:installCodex', () => installCodexConfig())
 

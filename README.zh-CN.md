@@ -8,7 +8,7 @@
 
 ## 从源码开始
 
-使用 Node 22+、pnpm 和图形桌面。执行 pnpm install、pnpm dev。添加身份并登录网站。在「连接与配置」选择 Codex 或 Claude Code，点击一键配置。保持 Personae 运行，重启所选客户端，复制验证提示词到新会话。配置完成后无需在 Personae 中填写模型密钥。分支开发期间优先用仓库内的客户端，已发布的旧版 npm 包不兼容新版桥接。
+使用 Node 22+、pnpm 和图形桌面。执行 pnpm install、pnpm dev。添加身份并登录网站。在「连接与配置」选择 Codex、Claude Code、Dsh、pi 或 OpenCode，点击一键配置。保持 Personae 运行，重启所选客户端，复制验证提示词到新会话。配置完成后无需在 Personae 中填写模型密钥。分支开发期间优先用仓库内的客户端，已发布的旧版 npm 包不兼容新版桥接。
 
 
 ```sh

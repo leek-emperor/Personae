@@ -8,7 +8,7 @@ Identities open inside the workspace. Switch identities in the title bar, use De
 
 ## From source
 
-Use Node 22+, pnpm and a graphical desktop. Run pnpm install and pnpm dev. Add an identity, sign in and choose Codex or Claude Code in Connections. Click Configure, leave Personae running, restart the selected client and paste the verification prompt in a new session. Use this checkout's client until a matching npm version ships.
+Use Node 22+, pnpm and a graphical desktop. Run pnpm install and pnpm dev. Add an identity, sign in and choose Codex, Claude Code, Dsh, pi or OpenCode in Connections. Click Configure, leave Personae running, restart the selected client and paste the verification prompt in a new session. Use this checkout's client until a matching npm version ships.
 
 
 ```sh
