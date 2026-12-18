@@ -43,6 +43,9 @@ function createWindow(): void {
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
+      additionalArguments: [
+        `--personae-locale=${app.getPreferredSystemLanguages()[0] || app.getLocale()}`
+      ],
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false
     }

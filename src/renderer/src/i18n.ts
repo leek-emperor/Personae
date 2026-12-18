@@ -236,14 +236,7 @@ export const DICTS: Record<Lang, Dict> = { en, zh }
 
 const STORAGE_KEY = 'personae.lang'
 
-/**
- * 语言选择。
- *
- * 只认用户显式选过的值，不做系统语言探测 —— 这是个面向英文开发者社区的
- * 开源项目，英文是它的默认语言。按系统语言自动切会让中文环境的开发者
- * 拿到和 README、issue、文档都不一致的界面，也让项目截图随机器而变。
- * 用户可以在右上角选择语言，选择会被记住。
- */
+// 仅首次启动时根据系统首选语言初始化，后续使用已保存的选择。
 export function detectLang(): Lang {
   try {
     const saved = localStorage.getItem(STORAGE_KEY)
@@ -251,7 +244,10 @@ export function detectLang(): Lang {
   } catch {
     // localStorage 在某些沙箱 / 隐私模式下会抛异常，不能让它挡住启动
   }
-  return 'en'
+  const locale = window.api.app.systemLocale || navigator.language
+  const initial = /^zh(?:[-_]|$)/i.test(locale) ? 'zh' : 'en'
+  saveLang(initial)
+  return initial
 }
 
 export function saveLang(lang: Lang): void {

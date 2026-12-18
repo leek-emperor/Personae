@@ -107,6 +107,7 @@ export type Api = {
   app: {
     setTheme: (theme: 'system' | 'dark' | 'light') => Promise<void>
     onDashboardChanged: (handler: () => void) => () => void
+    systemLocale?: string
     setLanguage: (lang: string) => Promise<void>
     getPopupBlocker: () => Promise<boolean>
     setPopupBlocker: (enabled: boolean) => Promise<boolean>

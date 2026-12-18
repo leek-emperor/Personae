@@ -36,6 +36,7 @@ const api = {
     },
     // 语言由主界面决定，主进程负责广播给各身份窗口的顶栏 ——
     // 顶栏是独立文档，读不到主界面的 localStorage。
+    systemLocale: process.argv.find((arg) => arg.startsWith('--personae-locale='))?.split('=')[1],
     setLanguage: (lang: string) => ipcRenderer.invoke('app:setLanguage', lang),
     getPopupBlocker: () => ipcRenderer.invoke('app:getPopupBlocker'),
     setPopupBlocker: (enabled: boolean) => ipcRenderer.invoke('app:setPopupBlocker', enabled),
