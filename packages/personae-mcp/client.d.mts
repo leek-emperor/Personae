@@ -91,6 +91,7 @@ type WithoutIdentity<T> = T extends unknown ? Omit<T, 'identity'> : never
 type ScopedArgs<K extends ScopedName> = WithoutIdentity<Commands[K]>
 type CallOptions = { signal?: AbortSignal }
 export interface BrowserSession {
+  receipt(runId: string, options?: CallOptions): Promise<PlanReceipt>
   watch(options: {target:string,visual?:boolean,timeoutMs?:number,signal?:AbortSignal,limit?:number}):AsyncGenerator<PageUpdate>
   readonly identity: string
   call(name: 'act', args: WithoutIdentity<Plan>, options?: CallOptions): Promise<PlanResult>

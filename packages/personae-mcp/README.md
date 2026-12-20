@@ -92,6 +92,8 @@ const result = await client.withSession('work', async ({ call, batch }) => {
 
 Await all calls inside the callback. Pass `{ waitMs: 5000, signal: controller.signal }` as the third argument to `withSession` to cancel queuing and in-flight requests. Cancellation cannot undo actions already sent to the page. The client attempts release even on failure. A failed batch can leave earlier page changes in place. Inspect the page before retrying.
 
+Each `withSession` uses its own owner. Save the callback's `receipt` function before sending a plan. After cancellation or release, `await receipt(runId)` can still check its status without opening a new session. Other scoped calls end with the callback.
+
 ## Browser plans
 
 Check `doctor.capabilities` once per connection. Use `act` with `mode: "plan"` when `plan` is 1. Pin an identity **ID** and a tab **ID** from `list_tabs`. On older desktops, keep using structured batches. Never silently replay writes on a different client or tab.

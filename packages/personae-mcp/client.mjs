@@ -235,6 +235,8 @@ async function scoped(clientName, identity, work, options = {}) {
     result = await work({
       identity,
       call,
+      // A receipt belongs to this owner, even after cancellation or release.
+      receipt: (runId, options) => owner.call('plan_receipt', { identity, runId }, options),
       async *watch({ target, visual = false, timeoutMs = 5000, signal, limit = 60 }) {
         if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
           throw Error('INVALID_WATCH_LIMIT')
