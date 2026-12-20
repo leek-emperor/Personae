@@ -2,6 +2,8 @@ import { identityChanged } from './events'
 import { dialog, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFile, stat, writeFile } from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { boost } from './background-speed'
 import { arm, waitFor } from './page-watch'
 import { currentDialog, watchDialogs } from './page-context'
 import { identityManager } from './identity'
@@ -33,12 +35,12 @@ export function isRecording(identity: string): boolean {
   return captures.get(identity)?.active ?? false
 }
 
-function pageScript(
-  page: WebContents,
-  request: Parameters<typeof recordingPage>[0]
-): Promise<string> {
-  const code = '(' + recordingPage.toString() + ')(' + JSON.stringify(request) + ')'
-  return page.executeJavaScriptInIsolatedWorld(1093, [{ code }])
+type PageRequest = Parameters<typeof recordingPage>[0]
+const script = (request: PageRequest): string =>
+  '(' + recordingPage.toString() + ')(' + JSON.stringify(request) + ')'
+
+function pageScript(page: WebContents, request: PageRequest): Promise<string> {
+  return page.executeJavaScriptInIsolatedWorld(1093, [{ code: script(request) }])
 }
 
 type CaptureTarget = ReturnType<typeof identityManager.recordingPages>[number]
@@ -161,6 +163,7 @@ async function start(id: string): Promise<void> {
 // excluded from child matching, even if they have the same origin and opener.
 type Bindings = { skill: string; pages: Map<number, number>; initial: Set<number> }
 const resumes = new Map<string, Bindings>()
+type ReplayTab = { page: WebContents; verify?: () => void }
 
 async function resolveTab(
   id: string,
@@ -168,7 +171,8 @@ async function resolveTab(
   state: Bindings,
   check: () => void,
   signal: AbortSignal
-): Promise<WebContents> {
+): Promise<ReplayTab> {
+  let verify: ReplayTab['verify']
   const tab = step.tab ?? 1
   const bound = state.pages.get(tab)
   const pages = (): CaptureTarget[] => identityManager.recordingPages(id)
@@ -180,16 +184,27 @@ async function resolveTab(
       const assigned = new Set(state.pages.values())
       const matchingChild = (): CaptureTarget | undefined => {
         check()
-        const candidates = pages().filter(
+        const siblings = pages().filter(
           (t) =>
             t.opener === 'tab-' + parent &&
             !!t.popup === !!step.popup &&
             !state.initial.has(t.page.id) &&
-            !assigned.has(t.page.id) &&
-            /^https?:/.test(t.page.getURL()) &&
-            cleanStartUrl(t.page.getURL()) === step.tabUrl
+            !assigned.has(t.page.id)
         )
+        // Query strings and dynamic path segments are stripped. A sibling whose
+        // URL has not committed yet may turn out to be a second match.
+        const candidates = siblings.filter(({ page }) => {
+          const url = page.getURL()
+          return /^https?:/.test(url) && cleanStartUrl(url) === step.tabUrl
+        })
         if (candidates.length > 1) throw Error('TAB_AMBIGUOUS')
+        if (
+          siblings.some(
+            ({ page }) =>
+              !page.getURL() || page.getURL() === 'about:blank' || page.isWaitingForResponse()
+          )
+        )
+          return
         return candidates[0]
       }
       // Subscribe before the initial check. A popup often exists before its URL commits.
@@ -217,6 +232,14 @@ async function resolveTab(
         }
         update()
       }).finally(() => cleanup())
+      // Focus and target readiness can take time. Commit the binding only
+      // once it is still unique just before sending input.
+      const child = target.page
+      verify = () => {
+        state.pages.delete(tab)
+        if (matchingChild()?.page !== child) throw Error('TAB_AMBIGUOUS')
+        state.pages.set(tab, child.id)
+      }
     } else {
       check()
       const created = (await identityManager.command('create_tab', {
@@ -227,13 +250,13 @@ async function resolveTab(
     }
   }
   if (!target) throw Error('TAB_MISSING')
-  state.pages.set(tab, target.page.id)
+  if (!verify) state.pages.set(tab, target.page.id)
   check()
   if (target.popup) target.page.focus()
   else if (target.page !== identityManager.page(id)) {
     await identityManager.command('activate_tab', { identity: id, target: 'tab-' + target.page.id })
   }
-  return target.page
+  return { page: target.page, verify }
 }
 
 // The only operation that may mutate the document. Never retry an uncertain result.
@@ -243,7 +266,8 @@ async function performStep(
   step: RecordedStep,
   value: string,
   nativeClick: boolean,
-  check: () => void
+  check: () => void,
+  watch?: Awaited<ReturnType<typeof arm>>
 ): Promise<string> {
   check()
   const dbg = target.debugger
@@ -256,18 +280,27 @@ async function performStep(
   }
   dbg.on('message', onEvent)
   try {
-    const reason = await Promise.race([
-      dialogOpened,
-      pageScript(target, { step, value, nativeClick })
-    ])
+    const request = { step, value, nativeClick, watchId: watch?.id }
+    const action = watch ? watch.context.evaluate(script(request)) : pageScript(target, request)
+    const reason = await Promise.race([dialogOpened, action])
+    if (typeof reason !== 'string') return 'VERIFY_PAGE'
     if (!reason.startsWith('POINT:')) return reason
     check()
     const [x, y] = JSON.parse(reason.slice(6))
     target.focus()
+    if (watch) await watch.start()
+    check()
     target.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
     target.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
     return 'OK'
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /^(EXPECT_ALREADY_MATCHED|TAB_AMBIGUOUS|TAB_CHANGED|STOPPED|DIALOG_INTERRUPTED)/.test(
+        error.message
+      )
+    )
+      throw error
     return 'VERIFY_PAGE'
   } finally {
     dbg.off('message', onEvent)
@@ -275,44 +308,73 @@ async function performStep(
 }
 
 async function runStep(
-  target: WebContents,
+  { page: target, verify }: ReplayTab,
   step: RecordedStep,
   value: string,
   nativeClick: boolean,
   check: () => void,
   signal: AbortSignal
 ): Promise<string> {
-  if (step.action === 'manual') return 'MANUAL_STEP'
-  await watchDialogs(target)
-  check()
-  // Wait only for conditions that are safe to re-evaluate. The action itself
-  // rechecks origin, uniqueness, visibility, label and hit target in one call.
-  await waitFor(
-    target,
-    {
-      selector: ':is(' + step.selector + '):not(:disabled,[aria-disabled="true"])',
-      timeoutMs: 5000
-    },
-    check,
-    signal
-  )
-  const watch = step.successSelector
-    ? await arm(target, undefined, { success: { selector: step.successSelector } }, check, signal)
-    : undefined
+  if (step.action === 'manual') {
+    verify?.()
+    return 'MANUAL_STEP'
+  }
+  const restore = boost(target, signal)
   try {
-    const reason = await performStep(target, step, value, nativeClick, check)
-    if (reason !== 'OK' || !watch) return reason
-    try {
-      await watch.confirm([])
+    await watchDialogs(target)
+    const beforeInput = (): void => {
       check()
-      return 'OK'
-    } catch {
-      if (signal.aborted) return 'STOPPED'
-      if (currentDialog(target)) return 'DIALOG_INTERRUPTED'
-      return 'RESULT_UNVERIFIED'
+      verify?.()
     }
+    const deadline = Date.now() + 5000
+    do {
+      check()
+      // Wait only for conditions that are safe to re-evaluate. The action itself
+      // rechecks origin, uniqueness, visibility, label and hit target in one call.
+      await waitFor(
+        target,
+        {
+          selector: ':is(' + step.selector + '):not(:disabled,[aria-disabled="true"])',
+          timeoutMs: deadline - Date.now()
+        },
+        check,
+        signal
+      )
+      const watch = step.successSelector
+        ? await arm(
+            target,
+            undefined,
+            { success: { selector: step.successSelector } },
+            check,
+            signal
+          )
+        : undefined
+      try {
+        const reason = await performStep(target, step, value, nativeClick, beforeInput, watch)
+        if (signal.aborted) return 'STOPPED'
+        if (reason === 'WAIT') {
+          // WAIT is returned only before input, e.g. while a spinner covers
+          // the button. Never repeat a dispatched action.
+          await sleep(50, undefined, { signal })
+          continue
+        }
+        if (reason !== 'OK' || !watch) return reason
+        try {
+          await watch.confirm()
+          check()
+          return 'OK'
+        } catch {
+          if (signal.aborted) return 'STOPPED'
+          if (currentDialog(target)) return 'DIALOG_INTERRUPTED'
+          return 'RESULT_UNVERIFIED'
+        }
+      } finally {
+        await watch?.dispose()
+      }
+    } while (Date.now() < deadline)
+    return 'TARGET_MISSING'
   } finally {
-    await watch?.dispose()
+    restore()
   }
 }
 
@@ -415,7 +477,8 @@ async function replay(
       let reason: string
       try {
         check()
-        const target = multi ? await resolveTab(id, step, state, check, signal) : page
+        const tab = multi ? await resolveTab(id, step, state, check, signal) : { page }
+        const target = tab.page
         const checkTarget = (): void => {
           check()
           if (
@@ -433,7 +496,7 @@ async function replay(
             .slice(completed + 1)
             .some((s) => s.openedBy === (step.tab ?? 1) && !state.pages.has(s.tab!))
         reason = await runStep(
-          target,
+          tab,
           step,
           step.param ? params[step.param] : '',
           nativeClick,
