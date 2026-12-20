@@ -14,6 +14,7 @@ export interface Commands {
   acquire_session: { identity: string, waitMs?: number, ttlMs?: number }
   request_takeover: { identity: string, reason?: string }
   release_session: { identity: string }
+  watch_page: { identity: string, target: string, since?: string, timeoutMs?: number, visual?: boolean }
   observe: { identity: string, target?: string, frame?: string }
   snapshot: { identity: string, target?: string, frame?: string, compact?: boolean, since?: string }
   frame_snapshot: { identity: string, target?: string, frame: string, compact?: boolean, since?: string }
@@ -36,30 +37,65 @@ export interface Commands {
   get_skill: { identity: string, skillId: string }
   run_skill: { identity: string, skillId: string, params?: Record<string, string>, from?: number }
   load_skill: { section?: string }
-  act: { identity: string, target?: string, frame?: string, commands: Array<{ name: "navigate" | "snapshot" | "get_url" | "get_text" | "observe" | "wait_for" | "frame_snapshot" | "scroll" | "fill" | "select" | "press" | "hover" | "click", args?: Record<string, unknown> } | string> }
+  act: Batch | Plan
+  plan_receipt: { identity: string, runId: string }
+  save_query: { identity: string, target: string, commands: QueryStep[] }
+  list_queries: { identity: string }
+  delete_query: { identity: string, templateId: string }
   eval_js: { identity: string, target?: string, frame?: string, expression: string }
 }
+export type CollectArgs = { rows: string, key: string, reduce: "countDistinct", where?: { field: string, equals: string }, pages?: { next: string, cursor: string, end: string, max: number }, version?: string, total?: string }
+export type QueryStep =
+  | { name: 'get_text', args: { ref: string }, as: string }
+  | { name: 'get_url', as: string }
+  | { name: 'collect', args: Omit<CollectArgs, 'pages'> & { pages?: never }, as: string }
+type Interaction = 'click' | 'fill' | 'press' | 'select' | 'hover' | 'scroll' | 'wait_for'
+type StepArgs<K extends Interaction | 'get_text'> = Omit<Commands[K], 'identity' | 'target' | 'frame'>
+export type PlanStep =
+  | { [K in Interaction]: { name: K, args: StepArgs<K>, expect?: K extends 'click' | 'fill' | 'press' | 'select' ? Record<string, { selector: string }> : never } }[Interaction]
+  | { name: 'get_text', args?: StepArgs<'get_text'>, as: string, when?: never }
+  | { name: 'get_text', args: { ref: string }, as: string, when: string }
+  | { name: 'get_url', as: string }
+  | { name: 'collect', args: CollectArgs, as: string }
+export type Plan = { identity: string, target: string, mode: 'plan', runId?: string, timeoutMs?: number } & (
+  | { commands: PlanStep[], frame?: string, templateId?: never, params?: never }
+  | { templateId: string, params?: Record<string, string>, commands?: never, frame?: never }
+)
+export type Batch = { identity: string, target?: string, frame?: string, mode?: never,
+  commands: Array<{ name: 'navigate' | 'snapshot' | 'get_url' | 'get_text' | 'observe' | 'wait_for' | 'frame_snapshot' | 'scroll' | 'fill' | 'select' | 'press' | 'hover' | 'click', args?: Record<string, unknown> } | string> }
+export type PlanReceipt = { runId: string, state: 'done' | 'stopped' | 'unknown' | 'partial' | 'running', outcome?: string, step: number, reason?: string }
+export type PlanResult = PlanReceipt & { data: Record<string, unknown> }
+export type SavedQuery = { templateId: string, origin: string, params: string[] }
 export type ToolName = keyof Commands
 export interface KnownOutputs {
-  doctor: { connected: true, clientVersion: string, desktopVersion: string, latencyMs: number, commands: number, next: string }
+  doctor: { connected: true, clientVersion: string, desktopVersion: string, latencyMs: number, commands: number, next: string, capabilities?: Record<string, unknown> }
   list_identities: { id: string, name: string, url: string | null, isOpen: boolean }[]
   list_tabs: { tabId: string, title: string, url: string, active: boolean, suspended: boolean }[]
   get_url: string
   get_text: string
-  act: { results: unknown[], dialog?: unknown } | { interrupted: true, dialog: unknown }
+  act: BatchResult | PlanResult
+  plan_receipt: PlanReceipt
+  save_query: SavedQuery
+  list_queries: SavedQuery[]
 }
+export type BatchResult = { results: unknown[], dialog?: unknown } | { interrupted: true, dialog: unknown }
 type Output<K extends ToolName> = K extends keyof KnownOutputs ? KnownOutputs[K] : unknown
 type ScopedName = Exclude<{ [K in ToolName]: Commands[K] extends { identity: string } ? K : never }[ToolName], 'acquire_session' | 'release_session' | 'request_takeover'>
-type ScopedArgs<K extends ScopedName> = Omit<Commands[K], 'identity'>
+type WithoutIdentity<T> = T extends unknown ? Omit<T, 'identity'> : never
+type ScopedArgs<K extends ScopedName> = WithoutIdentity<Commands[K]>
 type CallOptions = { signal?: AbortSignal }
 export interface BrowserSession {
   readonly identity: string
+  call(name: 'act', args: WithoutIdentity<Plan>, options?: CallOptions): Promise<PlanResult>
+  call(name: 'act', args: WithoutIdentity<Batch>, options?: CallOptions): Promise<BatchResult>
   call<K extends ScopedName>(name: K, ...input: {} extends ScopedArgs<K> ? [args?: ScopedArgs<K>, options?: CallOptions] : [args: ScopedArgs<K>, options?: CallOptions]): Promise<Output<K>>
-  batch(commands: Commands['act']['commands'], scope?: { target?: string, frame?: string }): Promise<Output<'act'>>
+  batch(commands: Batch['commands'], scope?: { target?: string, frame?: string }): Promise<BatchResult>
 }
 export interface PersonaeClient {
   readonly clientId: string
   withSession<T>(identity: string, work: (browser: BrowserSession) => Promise<T>, options?: { waitMs?: number, ttlMs?: number }): Promise<T>
+  call(name: 'act', args: Plan, options?: CallOptions): Promise<PlanResult>
+  call(name: 'act', args: Batch, options?: CallOptions): Promise<BatchResult>
   call<K extends ToolName>(name: K, args: Commands[K], options?: CallOptions): Promise<Output<K>>
   call<K extends 'doctor' | 'list_identities' | 'list_sessions' | 'load_skill'>(name: K): Promise<Output<K>>
 }
