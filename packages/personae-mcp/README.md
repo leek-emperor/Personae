@@ -90,7 +90,7 @@ const result = await client.withSession('work', async ({ call, batch }) => {
 })
 ```
 
-Await all calls inside the callback. The client attempts release even on failure. A failed batch can leave earlier page changes in place. Inspect the page before retrying.
+Await all calls inside the callback. Pass `{ waitMs: 5000, signal: controller.signal }` as the third argument to `withSession` to cancel queuing and in-flight requests. Cancellation cannot undo actions already sent to the page. The client attempts release even on failure. A failed batch can leave earlier page changes in place. Inspect the page before retrying.
 
 ## Browser plans
 

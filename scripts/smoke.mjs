@@ -62,6 +62,25 @@ try {
   const call = (name, args = {}) => agent.call(name, { identity: 'a', ...args })
   await Promise.all([call('open_identity'), other.call('open_identity', { identity: 'b' })])
   await assert.rejects(other.call('snapshot', { identity: 'a' }), /SESSION_BUSY/)
+  const abort = new AbortController()
+  const cancelled = assert.rejects(
+    other.withSession('a', () => assert.fail('cancelled waiter ran'), {
+      waitMs: 5000,
+      signal: abort.signal
+    }),
+    /cancelled/i
+  )
+  async function waitQueue(expected) {
+    for (let i = 0; i < 100; i++) {
+      if ((await call('get_session_status')).queue === expected) return
+      await sleep(10)
+    }
+    assert.fail('Expected queue length ' + expected)
+  }
+  await waitQueue(1)
+  abort.abort()
+  await cancelled
+  await waitQueue(0)
   await call('wait_for', { selector: '#note' })
   await assert.rejects(call('eval_js', { expression: '1' }), /RAW_PERMISSION/)
   const snap = await call('snapshot')

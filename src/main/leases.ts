@@ -78,8 +78,10 @@ export class Leases {
     owner: string,
     clientName: string,
     ttl?: number,
-    wait = 0
+    wait = 0,
+    signal?: AbortSignal
   ): Lease | Promise<Lease> {
+    signal?.throwIfAborted()
     this.expire()
     const current = this.active.get(id)
     if (current?.owner === owner) {
@@ -95,6 +97,7 @@ export class Leases {
     this.waiting.set(id, line)
     return new Promise<Lease>((resolve, reject) => {
       const remove = (): void => {
+        signal?.removeEventListener('abort', waiter.cancel)
         clearTimeout(timer)
         line.delete(waiter)
         if (!line.size) this.waiting.delete(id)
@@ -114,6 +117,7 @@ export class Leases {
         reject(Error('SESSION_TIMEOUT'))
       }, wait)
       line.add(waiter)
+      signal?.addEventListener('abort', waiter.cancel, { once: true })
     })
   }
 

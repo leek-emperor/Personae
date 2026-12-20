@@ -221,7 +221,8 @@ export async function withSession(
   args: Args,
   clientId: string,
   clientName: string,
-  execute: Execute
+  execute: Execute,
+  disconnect?: AbortSignal
 ): Promise<unknown> {
   const id = args.identity as string
   const local = clientId === 'local'
@@ -252,7 +253,7 @@ export async function withSession(
     const acquire = name === 'acquire_session'
     const ttl = acquire && args.ttlMs !== undefined ? bounded(args.ttlMs, 10000, 300000) : undefined
     const wait = acquire && args.waitMs !== undefined ? bounded(args.waitMs, 0, 60000) : 0
-    const lease = await leases.acquire(id, clientId, client, ttl, wait)
+    const lease = await leases.acquire(id, clientId, client, ttl, wait, disconnect)
     authorize(name, args, policy(id))
     leases.assertCurrent(lease)
     if (acquire) {

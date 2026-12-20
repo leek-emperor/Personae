@@ -177,7 +177,7 @@ export interface BrowserSession {
 }
 export interface PersonaeClient {
   readonly clientId: string
-  withSession<T>(identity: string, work: (browser: BrowserSession) => Promise<T>, options?: { waitMs?: number, ttlMs?: number }): Promise<T>
+  withSession<T>(identity: string, work: (browser: BrowserSession) => Promise<T>, options?: { waitMs?: number, ttlMs?: number, signal?: AbortSignal }): Promise<T>
   call(name: 'act', args: Plan, options?: CallOptions): Promise<PlanResult>
   call(name: 'act', args: Batch, options?: CallOptions): Promise<BatchResult>
   call<K extends ToolName>(name: K, args: Commands[K], options?: CallOptions): Promise<Output<K>>

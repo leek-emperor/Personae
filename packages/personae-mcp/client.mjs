@@ -202,16 +202,23 @@ async function doctor(signal) {
 async function scoped(clientName, identity, work, options = {}) {
   // A new owner prevents accidentally releasing an existing caller's lease.
   const owner = createClient({ clientName })
-  const { waitMs, ttlMs } = options
-  const lease = await owner.call('acquire_session', {
-    identity,
-    ...(waitMs !== undefined ? { waitMs } : {}),
-    ...(ttlMs !== undefined ? { ttlMs } : {})
-  })
-  identity = lease.identity
+  const { waitMs, ttlMs, signal } = options
+  let acquired = false
   let active = true
   let result
   try {
+    const lease = await owner.call(
+      'acquire_session',
+      {
+        identity,
+        ...(waitMs !== undefined ? { waitMs } : {}),
+        ...(ttlMs !== undefined ? { ttlMs } : {})
+      },
+      { signal }
+    )
+    acquired = true
+    identity = lease.identity
+    signal?.throwIfAborted()
     const call = async (name, args = {}, config) => {
       if (!active) throw Error('SESSION_ENDED')
       if (
@@ -219,7 +226,11 @@ async function scoped(clientName, identity, work, options = {}) {
         Object.hasOwn(args, 'identity')
       )
         throw Error('INVALID_ARGUMENT: session control and identity belong to withSession')
-      return owner.call(name, { ...args, identity }, config)
+      const requestSignal =
+        signal && config?.signal
+          ? AbortSignal.any([signal, config.signal])
+          : (signal ?? config?.signal)
+      return owner.call(name, { ...args, identity }, { signal: requestSignal })
     }
     result = await work({
       identity,
@@ -242,7 +253,9 @@ async function scoped(clientName, identity, work, options = {}) {
     })
   } catch (err) {
     active = false
-    // Preserve the original failure if a user intervention prevented release.
+    // A cancelled response can race a grant. Only this dedicated owner can
+    // release it. Preserve the original failure if cleanup fails.
+    if (!signal?.aborted && !acquired) throw err
     await owner.call('release_session', { identity }).catch(() => {})
     throw err
   }

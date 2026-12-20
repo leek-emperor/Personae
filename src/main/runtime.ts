@@ -71,31 +71,38 @@ export async function dispatch(
   args = { ...args, identity: hit.id }
   // A read-only status check must also work during execution and manual takeover.
   if (name === 'plan_receipt') return planReceipt(clientId, hit.id, String(args.runId))
-  return withSession(name, args, clientId, clientName, async (leaseGuard, leaseSignal) => {
-    const signal = AbortSignal.any([
-      ...(disconnect ? [disconnect] : []),
-      ...(leaseSignal ? [leaseSignal] : [])
-    ])
-    const guard = (): void => {
-      leaseGuard()
-      signal.throwIfAborted()
-    }
-    guard()
-    if (
-      isRecording(hit.id) &&
-      !name.startsWith('record_') &&
-      !['list_tabs', 'identity_stats', 'list_skills', 'get_skill'].includes(name)
-    )
-      throw Error('RECORDING_ACTIVE')
-    if (name === 'open_identity') {
-      await identityManager.openWindow(hit.id)
-      return { id: hit.id, isOpen: true }
-    }
-    if (['save_query', 'list_queries', 'delete_query'].includes(name))
-      return queryCommand(name, args)
-    if (tabs.has(name)) return identityManager.command(name, args)
-    if (skills.has(name) || name.startsWith('record_'))
-      return recorderCommand(name, args, guard, signal)
-    return pageCommand(name, args, guard, signal, clientId)
-  })
+  return withSession(
+    name,
+    args,
+    clientId,
+    clientName,
+    async (leaseGuard, leaseSignal) => {
+      const signal = AbortSignal.any([
+        ...(disconnect ? [disconnect] : []),
+        ...(leaseSignal ? [leaseSignal] : [])
+      ])
+      const guard = (): void => {
+        leaseGuard()
+        signal.throwIfAborted()
+      }
+      guard()
+      if (
+        isRecording(hit.id) &&
+        !name.startsWith('record_') &&
+        !['list_tabs', 'identity_stats', 'list_skills', 'get_skill'].includes(name)
+      )
+        throw Error('RECORDING_ACTIVE')
+      if (name === 'open_identity') {
+        await identityManager.openWindow(hit.id)
+        return { id: hit.id, isOpen: true }
+      }
+      if (['save_query', 'list_queries', 'delete_query'].includes(name))
+        return queryCommand(name, args)
+      if (tabs.has(name)) return identityManager.command(name, args)
+      if (skills.has(name) || name.startsWith('record_'))
+        return recorderCommand(name, args, guard, signal)
+      return pageCommand(name, args, guard, signal, clientId)
+    },
+    disconnect
+  )
 }
