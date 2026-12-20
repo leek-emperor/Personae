@@ -9,6 +9,20 @@ const tools = catalog.map(({ name, description, inputSchema }) => ({
   description,
   inputSchema
 }))
+// Keep the default list stable for clients without dynamic tool discovery.
+const compact = process.env.PERSONAE_MCP_PROFILE === 'compact'
+const visible = new Set([
+  'doctor',
+  'list_identities',
+  'open_identity',
+  'list_tabs',
+  'snapshot',
+  'act',
+  'load_skill',
+  'plan_receipt',
+  'release_session'
+])
+const pending = new Map()
 const clientId = randomUUID()
 let client = createClient({ clientId, clientName: 'MCP' })
 
@@ -17,7 +31,10 @@ function send(id, body) {
 }
 
 async function handle({ id, method, params }) {
-  if (id === undefined) return // Notifications do not run tools or receive responses.
+  if (id === undefined) {
+    if (method === 'notifications/cancelled') pending.get(params?.requestId)?.abort()
+    return
+  }
   switch (method) {
     case 'initialize': {
       const info = params?.clientInfo?.name
@@ -29,9 +46,10 @@ async function handle({ id, method, params }) {
           protocolVersion: versions.includes(params?.protocolVersion)
             ? params.protocolVersion
             : versions[0],
-          capabilities: { tools: {} },
+          capabilities: { tools: compact ? { listChanged: true } : {} },
           serverInfo: { name: 'personae', version },
           instructions:
+            (compact ? 'To reveal a tool call load_skill with its exact name as section. ' : '') +
             'Run doctor once, then list_identities. Pin identity and target. Batch known steps with act. Pair @eN with snapshotId. Release sessions. For help use load_skill with section "personae".'
         }
       })
@@ -39,18 +57,54 @@ async function handle({ id, method, params }) {
     case 'ping':
       return send(id, { result: {} })
     case 'tools/list':
-      return send(id, { result: { tools } })
+      return send(id, {
+        result: { tools: compact ? tools.filter((t) => visible.has(t.name)) : tools }
+      })
     case 'tools/call': {
       if (!tools.some((t) => t.name === params?.name))
         return send(id, { error: { code: -32602, message: 'Unknown tool' } })
+      if (pending.has(id))
+        return send(id, { error: { code: -32600, message: 'Duplicate request ID' } })
+      const controller = new AbortController()
+      pending.set(id, controller)
       try {
-        const data = await client.call(params.name, params.arguments ?? {})
-        const block =
-          params.name === 'screenshot' && data?.base64
-            ? { type: 'image', mimeType: data.mimeType || 'image/png', data: data.base64 }
-            : { type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data) }
-        return send(id, { result: { content: [block] } })
+        const data = await client.call(params.name, params.arguments ?? {}, {
+          signal: controller.signal
+        })
+        if (controller.signal.aborted) return
+        if (compact && params.name === 'load_skill' && data?.tools) {
+          const before = visible.size
+          for (const tool of data.tools) visible.add(tool.name)
+          if (visible.size !== before)
+            send(undefined, { method: 'notifications/tools/list_changed' })
+        }
+        // A completed, purely local count needs no generated run ID. Always
+        // preserve explicit IDs, page turns, partial results and write receipts.
+        const input = params.arguments
+        const smallCount =
+          compact &&
+          params.name === 'act' &&
+          input?.mode === 'plan' &&
+          !input.runId &&
+          data?.state === 'done' &&
+          input.commands?.every((step) => step.name === 'collect' && !step.args?.pages)
+        const content = []
+        if ((params.name === 'watch_page' || params.name === 'screenshot') && data?.base64) {
+          const { base64, mimeType, ...metadata } = data
+          if (params.name === 'watch_page')
+            content.push({ type: 'text', text: JSON.stringify(metadata) })
+          content.push({ type: 'image', mimeType: mimeType || 'image/png', data: base64 })
+        } else
+          content.push({
+            type: 'text',
+            text:
+              typeof data === 'string'
+                ? data
+                : JSON.stringify(smallCount ? { state: data.state, data: data.data } : data)
+          })
+        return send(id, { result: { content } })
       } catch (err) {
+        if (controller.signal.aborted) return
         const { error, hint } = diagnostic(err)
         return send(id, {
           result: {
@@ -58,6 +112,8 @@ async function handle({ id, method, params }) {
             isError: true
           }
         })
+      } finally {
+        pending.delete(id)
       }
     }
     default:

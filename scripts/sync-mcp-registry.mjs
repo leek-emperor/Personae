@@ -144,11 +144,13 @@ export type Plan = { identity: string, target: string, mode: 'plan', runId?: str
 )
 export type Batch = { identity: string, target?: string, frame?: string, mode?: never,
   commands: Array<{ name: ${names(batchNames)}, args?: Record<string, unknown> } | string> }
-export type PlanReceipt = { runId: string, state: 'done' | 'stopped' | 'unknown' | 'partial' | 'running', outcome?: string, step: number, reason?: string }
-export type PlanResult = PlanReceipt & { data: Record<string, unknown> }
+export type PlanReceipt = { runId: string, state: 'done' | 'stopped' | 'unknown' | 'partial' | 'running', outcome?: string, step: number, reason?: string, unverified?: number[] }
+export type PlanResult = PlanReceipt & { data: Record<string, unknown>, replayed?: boolean }
 export type SavedQuery = { templateId: string, origin: string, params: string[] }
 export type ToolName = keyof Commands
+export type PageUpdate = {cursor:string,changed:boolean,visual:boolean,fields?:string[],truncated?:boolean,base64?:string,mimeType?:string,width?:number,height?:number}
 export interface KnownOutputs {
+  watch_page: PageUpdate
   doctor: { connected: true, clientVersion: string, desktopVersion: string, latencyMs: number, commands: number, next: string, capabilities?: Record<string, unknown> }
   list_identities: { id: string, name: string, url: string | null, isOpen: boolean }[]
   list_tabs: { tabId: string, title: string, url: string, active: boolean, suspended: boolean }[]
@@ -166,6 +168,7 @@ type WithoutIdentity<T> = T extends unknown ? Omit<T, 'identity'> : never
 type ScopedArgs<K extends ScopedName> = WithoutIdentity<Commands[K]>
 type CallOptions = { signal?: AbortSignal }
 export interface BrowserSession {
+  watch(options: {target:string,visual?:boolean,timeoutMs?:number,signal?:AbortSignal,limit?:number}):AsyncGenerator<PageUpdate>
   readonly identity: string
   call(name: 'act', args: WithoutIdentity<Plan>, options?: CallOptions): Promise<PlanResult>
   call(name: 'act', args: WithoutIdentity<Batch>, options?: CallOptions): Promise<BatchResult>

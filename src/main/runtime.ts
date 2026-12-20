@@ -2,6 +2,8 @@ import { identityManager } from './identity'
 import { withSession, isAgentEnabled } from './sessions'
 import { recorderCommand, isRecording } from './recorder'
 import { remoteCommand } from './remote'
+import { planReceipt } from './browser-plan'
+import { queryCommand } from './saved-query'
 import { pageCommand } from './page-actions'
 
 type Args = Record<string, unknown>
@@ -29,7 +31,8 @@ export async function dispatch(
   name: string,
   args: Args,
   clientId: string,
-  clientName: string
+  clientName: string,
+  disconnect?: AbortSignal
 ): Promise<unknown> {
   if (typeof name !== 'string' || !args || Array.isArray(args) || typeof args !== 'object')
     throw Error('INVALID_REQUEST')
@@ -57,8 +60,26 @@ export async function dispatch(
   const hit =
     matches.find((i) => i.id === args.identity) ?? (matches.length === 1 ? matches[0] : null)
   if (!hit) throw Error(matches.length ? 'AMBIGUOUS_IDENTITY: use id' : 'UNKNOWN_IDENTITY')
+  if (
+    (args.mode === 'plan' ||
+      ['watch_page', 'plan_receipt', 'save_query', 'delete_query', 'list_queries'].includes(
+        name
+      )) &&
+    hit.id !== args.identity
+  )
+    throw Error('IDENTITY_ID_REQUIRED')
   args = { ...args, identity: hit.id }
-  return withSession(name, args, clientId, clientName, async (guard) => {
+  // A read-only status check must also work during execution and manual takeover.
+  if (name === 'plan_receipt') return planReceipt(clientId, hit.id, String(args.runId))
+  return withSession(name, args, clientId, clientName, async (leaseGuard, leaseSignal) => {
+    const signal = AbortSignal.any([
+      ...(disconnect ? [disconnect] : []),
+      ...(leaseSignal ? [leaseSignal] : [])
+    ])
+    const guard = (): void => {
+      leaseGuard()
+      signal.throwIfAborted()
+    }
     guard()
     if (
       isRecording(hit.id) &&
@@ -70,8 +91,11 @@ export async function dispatch(
       await identityManager.openWindow(hit.id)
       return { id: hit.id, isOpen: true }
     }
+    if (['save_query', 'list_queries', 'delete_query'].includes(name))
+      return queryCommand(name, args)
     if (tabs.has(name)) return identityManager.command(name, args)
-    if (skills.has(name) || name.startsWith('record_')) return recorderCommand(name, args, guard)
-    return pageCommand(name, args, guard)
+    if (skills.has(name) || name.startsWith('record_'))
+      return recorderCommand(name, args, guard, signal)
+    return pageCommand(name, args, guard, signal, clientId)
   })
 }

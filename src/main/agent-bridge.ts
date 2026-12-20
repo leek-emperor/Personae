@@ -1,4 +1,4 @@
-import { validateArgs } from '../../packages/personae-mcp/catalog.mjs'
+import { validateArgs, planLimits, catalog } from '../../packages/personae-mcp/catalog.mjs'
 import { app } from 'electron'
 import http from 'http'
 import { join } from 'path'
@@ -68,7 +68,7 @@ export function skillsDir(): string | null {
 }
 
 function sendJson(res: http.ServerResponse, code: number, body: unknown): void {
-  const payload = JSON.stringify(body, null, 2)
+  const payload = JSON.stringify(body)
   res.writeHead(code, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store'
@@ -88,7 +88,18 @@ export async function startAgentBridge(): Promise<number> {
       )
         return sendJson(res, 403, { error: 'UNAUTHORIZED' })
       if (req.url === '/info')
-        return sendJson(res, 200, { app: app.getName(), version: app.getVersion() })
+        return sendJson(res, 200, {
+          app: app.getName(),
+          version: app.getVersion(),
+          capabilities: {
+            commands: catalog.map((t) => t.name),
+            plan: 1,
+            collect: 1,
+            queries: 1,
+            watchPage: 1,
+            limits: planLimits
+          }
+        })
       if (req.url !== '/command' || req.method !== 'POST')
         return sendJson(res, 404, { error: 'UNKNOWN_ROUTE' })
       try {
@@ -103,11 +114,17 @@ export async function startAgentBridge(): Promise<number> {
         if (typeof clientId !== 'string' || !clientId || clientId.length > 160)
           throw Error('INVALID_CLIENT')
         validateArgs(name, args ?? {})
+        const disconnect = new AbortController()
+        res.once('close', () => {
+          if (!res.writableEnded) disconnect.abort(Error('CLIENT_DISCONNECTED'))
+        })
+        if (res.destroyed) return
         const result = await dispatch(
           name,
           args ?? {},
           'bridge:' + clientId,
-          String(clientName || 'MCP').slice(0, 64)
+          String(clientName || 'MCP').slice(0, 64),
+          disconnect.signal
         )
         sendJson(res, 200, { result: result ?? null })
       } catch (err) {

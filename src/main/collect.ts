@@ -29,9 +29,7 @@ type Result = { scope: 'pages' | 'dom'; pages: number } & (
 // in one turn. Only paginated collections need to send keys across CDP.
 async function readPage(q: Query, previous: string): Promise<Read> {
   const visible = (el: HTMLElement): boolean =>
-    el.getClientRects().length > 0 &&
-    getComputedStyle(el).visibility === 'visible' &&
-    !el.closest('[inert],[aria-hidden=true]')
+    el.checkVisibility({ visibilityProperty: true }) && !el.closest('[inert],[aria-hidden=true]')
   const matches = (selector: string): HTMLElement[] =>
     Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(visible)
   const marker = (selector: string): string => {

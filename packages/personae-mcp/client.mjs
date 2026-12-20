@@ -6,7 +6,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
-import { catalog, validateArgs } from './catalog.mjs'
+import { catalog, validateArgs, collectArgs, planNames } from './catalog.mjs'
 export { catalog }
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -96,6 +96,14 @@ function readBridge() {
 }
 
 const guide = {
+  plan: 'Check doctor.capabilities.plan first. Call act with mode "plan", identity ID, target tabId, unique runId and commands. Reads need as. Attach expect:{ok:{selector:"#ready"}} to a trigger and immediately follow with {name:"get_text",when:"ok",args:{ref:"#status"},as:"status"}. Require a fresh, unique match. Inspect state and unverified steps. Use plan_receipt after interruption. Never replay uncertain writes.',
+  collect:
+    'In plan mode use {name:"collect",as:"review",args:{rows:"tr[data-id]",key:"data-id",where:{field:"data-state",equals:"review"},reduce:"countDistinct"}}. Counts visible DOM rows by unique key. For pagination provide version selector and pages:{next,cursor,end,max}, start at 1, and total for nonnumeric cursors. Partial results are not totals.',
+  queries:
+    'Save read-only commands with save_query for this identity and origin. Only collect.where.equals may use "{{param}}". Run act in plan mode with templateId and params instead of commands. Do not persist secrets. Inspect list_queries or delete_query.',
+  watch:
+    'Use watch_page with the stable identity and target. Pass cursor back as since for changes. visual:true requests a JPEG. A stale cursor requires rechecking the target.',
+
   start:
     'doctor → list_identities → open_identity if closed → list_tabs → act → release_session. Pin the authorized identity ID and target tabId. Batch known steps. Use load_skill with section "personae" for setup.',
   snapshot:
@@ -110,6 +118,8 @@ const guide = {
 function loadSkill(section = '') {
   const q = section.trim().toLowerCase()
   if (q === 'personae') return readFileSync(join(here, 'skills', 'personae', 'SKILL.md'), 'utf8')
+  if (q === 'collect') return { guide: guide.collect, args: collectArgs }
+  if (q === 'plan') return { guide: guide.plan, commands: planNames }
   const exact = Object.hasOwn(guide, q) || catalog.some((t) => t.name === q)
   const entries = Object.entries(guide).filter(
     ([name, hint]) =>
@@ -174,11 +184,13 @@ async function doctor(signal) {
   const started = performance.now()
   const desktop = await bridgeRequest(undefined, signal)
   if (typeof desktop.version !== 'string') throw new Error('INVALID_BRIDGE')
+  const { commands, ...capabilities } = desktop.capabilities ?? {}
   return {
     connected: true,
     clientVersion: version,
     desktopVersion: desktop.version,
-    commands: catalog.length,
+    capabilities,
+    commands: commands?.length ?? catalog.length,
     latencyMs: Math.round(performance.now() - started),
     next:
       version === desktop.version
@@ -212,6 +224,20 @@ async function scoped(clientName, identity, work, options = {}) {
     result = await work({
       identity,
       call,
+      async *watch({ target, visual = false, timeoutMs = 5000, signal, limit = 60 }) {
+        if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
+          throw Error('INVALID_WATCH_LIMIT')
+        let since
+        for (let i = 0; i < limit; i++) {
+          const update = await call(
+            'watch_page',
+            { target, visual, timeoutMs, ...(since ? { since } : {}) },
+            { signal }
+          )
+          since = update.cursor
+          if (update.changed) yield update
+        }
+      },
       batch: (commands, scope = {}) => call('act', { ...scope, commands })
     })
   } catch (err) {
@@ -243,7 +269,8 @@ export function createClient({ clientId = randomUUID(), clientName = 'Personae S
       try {
         validateArgs(name, args)
         if (name === 'load_skill') return loadSkill(args.section)
-        const signal = options.signal ?? AbortSignal.timeout(name === 'doctor' ? 4000 : 120000)
+        const limit = AbortSignal.timeout(name === 'doctor' ? 4000 : 120000)
+        const signal = options.signal ? AbortSignal.any([limit, options.signal]) : limit
         if (name === 'doctor') return await doctor(signal)
         return await bridgeRequest(JSON.stringify({ name, args, clientId, clientName }), signal)
       } catch (err) {
