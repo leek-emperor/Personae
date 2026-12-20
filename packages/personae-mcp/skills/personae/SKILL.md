@@ -21,7 +21,7 @@ For unknown elements, use `snapshot` and pair each `@eN` with its `snapshotId`. 
 Check `doctor.capabilities` before using new features. Request guidance only as needed via `load_skill` with section `plan`, `collect`, `queries` or `watch`.
 
 - With `plan:1`, send `act` with `mode:"plan"`, identity ID and target. Name reads with `as`. For writes choose a fresh `runId` first. Use `expect` for a new business result and `when` on the next reads. Verify `state`, `outcome` and any `unverified` steps.
-- With `collect:1`, count distinct stable IDs locally. Verify scope, total and completeness before claiming a full count. For complex reports use the local Node SDK with `client.withSession`. Split `get_text` at its 50,000 UTF-16 unit cap. Print only the requested result.
+- With `collect:1`, count distinct stable IDs locally. For pagination supply both `version` and `total` (unfiltered distinct IDs). Verify scope and completeness before claiming a full count. For complex reports use the local Node SDK with `client.withSession`. Split `get_text` at its 50,000 UTF-16 unit cap. Print only the requested result.
 - Prefer `watch_page` for changes. Request visual frames only when necessary. In compact MCP mode reveal tools by calling `load_skill` with their exact name.
 
 On takeover, dialog, timeout or stale reference, stop. Check `plan_receipt` with the original identity and run ID, then verify the page. Never retry a write blindly or switch targets implicitly.

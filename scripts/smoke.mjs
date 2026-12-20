@@ -132,11 +132,13 @@ try {
   const stopped = await call('act', { ...plan, runId: 'again' })
   assert.equal(stopped.reason, 'EXPECT_ALREADY_MATCHED')
   assert.equal(await call('get_text', { target, ref: '#count' }), '1')
+  let payloads
   if (benchmark) {
     await call('navigate', { target, url: homeUrl + 'report' })
-    await benchmark.measure(agent, { identity: 'a', target })
+    payloads = await benchmark.measure(agent, { identity: 'a', target })
   }
   await call('release_session')
+  if (benchmark) await benchmark.measureCompact({ identity: 'a', target }, payloads)
   await other.call('acquire_session', { identity: 'a' })
   console.log('PASS')
 } finally {

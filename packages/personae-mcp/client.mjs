@@ -98,7 +98,7 @@ function readBridge() {
 const guide = {
   plan: 'Check doctor.capabilities.plan first. Call act with mode "plan", identity ID, target tabId, unique runId and commands. Reads need as. Attach expect:{ok:{selector:"#ready"}} to a trigger and immediately follow with {name:"get_text",when:"ok",args:{ref:"#status"},as:"status"}. Require a fresh, unique match. Inspect state and unverified steps. Use plan_receipt after interruption. Never replay uncertain writes.',
   collect:
-    'In plan mode use {name:"collect",as:"review",args:{rows:"tr[data-id]",key:"data-id",where:{field:"data-state",equals:"review"},reduce:"countDistinct"}}. Counts visible DOM rows by unique key. For pagination provide version selector and pages:{next,cursor,end,max}, start at 1, and total for nonnumeric cursors. Partial results are not totals.',
+    'In plan mode use {name:"collect",as:"review",args:{rows:"tr[data-id]",key:"data-id",where:{field:"data-state",equals:"review"},reduce:"countDistinct"}}. Counts visible DOM rows by unique key. For pages:{next,cursor,end,max}, supply version and total selectors (stable dataset version and unfiltered distinct count). Numeric cursors start at 1. Partial results are not totals.',
   queries:
     'Save read-only commands with save_query for this identity and origin. Only collect.where.equals may use "{{param}}". Run act in plan mode with templateId and params instead of commands. Do not persist secrets. Inspect list_queries or delete_query.',
   watch:

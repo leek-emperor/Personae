@@ -1,8 +1,20 @@
 // Optional local fixture for PERSONAE_BENCH=1 node scripts/smoke.mjs.
 // No models, network sites or real identities. Count payloads outside timed intervals.
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { createRequire } from 'node:module'
 
+const query = {
+  name: 'collect',
+  as: 'review',
+  args: {
+    rows: '#report > div',
+    key: 'data-id',
+    where: { field: 'data-state', equals: 'review' },
+    reduce: 'countDistinct'
+  }
+}
 const count = 300
 const rows = Array.from({ length: count }, (_, i) => {
   const id = i % 250
@@ -42,18 +54,7 @@ export async function measure(agent, scope) {
     async collect(call) {
       const plan = await call('act', {
         mode: 'plan',
-        commands: [
-          {
-            name: 'collect',
-            as: 'review',
-            args: {
-              rows: '#report > div',
-              key: 'data-id',
-              where: { field: 'data-state', equals: 'review' },
-              reduce: 'countDistinct'
-            }
-          }
-        ]
+        commands: [query]
       })
       assert.equal(plan.state, 'done', JSON.stringify(plan))
       return { review: plan.data.review.count, complete: plan.data.review.complete }
@@ -89,6 +90,38 @@ export async function measure(agent, scope) {
   for (const [name, times] of timings) {
     times.sort((a, b) => a - b)
     console.log(name, { p50: (times[9] + times[10]) / 2, p95: times[18] })
+  }
+  return payloads
+}
+
+// Read the actual stdio response after the SDK releases the same tab.
+// Keep process startup and tokenization outside all timed intervals.
+export async function measureCompact(scope, payloads) {
+  const server = spawn(process.execPath, ['scripts/mcp-server.mjs'], {
+    env: { ...process.env, PERSONAE_MCP_PROFILE: 'compact' },
+    stdio: ['pipe', 'pipe', 'inherit'],
+    timeout: 15000
+  })
+  const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]()
+  const rpc = async (id, name, args) => {
+    const request = { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }
+    server.stdin.write(JSON.stringify(request) + '\n')
+    const response = JSON.parse((await lines.next()).value)
+    assert.equal(response.id, id)
+    assert.ok(response.result && !response.result.isError, JSON.stringify(response))
+    return response.result.content[0].text
+  }
+  try {
+    const reply = await rpc(1, 'act', { ...scope, mode: 'plan', commands: [query] })
+    await rpc(2, 'release_session', { identity: scope.identity })
+    assert.deepEqual(JSON.parse(reply), {
+      state: 'done',
+      data: { review: { complete: true, scope: 'dom', pages: 1, count: 125 } }
+    })
+    payloads.set('compactMcp', [reply])
+  } finally {
+    server.stdin.end()
+    server.kill()
   }
   // Optional, installed outside the app. Text only, no prompts or tool definitions.
   if (process.env.PERSONAE_COUNT_TOKENS === '1') {

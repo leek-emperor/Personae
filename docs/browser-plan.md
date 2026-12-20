@@ -40,7 +40,7 @@ npm install --prefix "$deps" --ignore-scripts js-tiktoken@1.0.21
 NODE_PATH="$deps/node_modules" PERSONAE_BENCH=1 PERSONAE_COUNT_TOKENS=1 node scripts/smoke.mjs
 ```
 
-[基准脚本](../scripts/bench-browser.mjs) 从页面就绪后的首次 SDK 调用开始，计至本地汇总完成。计时不含启动、导航、模型和 Token 编码。固定页面有明确的 300 行真值，不能直接把这一假设套在虚拟滚动或持续变化的列表上。测试环境为 Linux Electron / Xvfb。
+[基准脚本](../scripts/bench-browser.mjs) 从页面就绪后的首次 SDK 调用开始，计至本地汇总完成。计时不含启动、导航、模型和 Token 编码。SDK 释放身份后，脚本用精简模式启动独立 MCP 进程，校验同一页面的统计结果并计算返回文本的 Token 数。固定页面有明确的 300 行真值，不能直接把这一假设套在虚拟滚动或持续变化的列表上。测试环境为 Linux Electron / Xvfb。
 
 </details>
 
@@ -80,7 +80,7 @@ NODE_PATH="$deps/node_modules" PERSONAE_BENCH=1 PERSONAE_COUNT_TOKENS=1 node scr
 
 首次连通时执行 `doctor`，选择已授权的身份，必要时打开，调用 `list_tabs` 固定 `tabId`。用只读 `act` 取得预期页面 URL 并释放租约。相同任务复用 MCP 进程或 CLI 会话。已用本地 Electron 和模拟外部宿主走通 MCP、CLI 两条路径。Codex、Claude Code、Dsh、pi 和 OpenCode 尚未分别完成实机验证。
 
-**按需加载。** 默认 43 个工具的压缩 JSON 定义为 3,774 Token。对支持工具列表变化通知的宿主，启动 stdio 时设置 `PERSONAE_MCP_PROFILE=compact`，首次只展示 9 个工具，共 843 Token。调用 `load_skill` 时将具体工具名作为 `section` 即可展开。完整 Skill 为 612 Token。是否全部计入模型上下文取决于宿主实现。旧端没有 `doctor.capabilities.plan` 时不要提交计划。
+**按需加载。** 默认 43 个工具的压缩 JSON 定义为 3,779 Token。对支持工具列表变化通知的宿主，启动 stdio 时设置 `PERSONAE_MCP_PROFILE=compact`，首次只展示 9 个工具，共 848 Token。调用 `load_skill` 时将具体工具名作为 `section` 即可展开。完整 Skill 为 627 Token。是否全部计入模型上下文取决于宿主实现。旧端没有 `doctor.capabilities.plan` 时不要提交计划。
 
 **今天就能用。** 已打开身份后，把下面的 JSON 交给 MCP 的 `act`，或通过 `personae batch --stdin` 传入。示例假设当前在第一页，身份、标签 ID 和选择器按实际页面替换。已通过 CLI 的 `--dry-run` 参数校验。
 
@@ -177,7 +177,7 @@ console.log(summary)
 }
 ```
 
-在每页的同一次隔离环境调用中核验数据版本、行键与字段。数字页码从 1 连续前进，非数字游标还需 `total` 标识未筛选的去重总数。分页要求提供稳定的版本选择器。末页需有唯一结束标志，且下一页不可用。页数超限、版本漂移、键冲突或数量不符会返回 `partial`，不提供猜测的总数。未声明分页时只计当前可见 DOM，可能不覆盖虚拟列表。空列表需要明确的零总量。
+在每页的同一次隔离环境调用中核验数据版本、行键与字段。所有分页请求必须提供 `version`（稳定的数据集版本）和 `total`（未筛选的去重总数）选择器。数字页码从 1 连续前进。翻页后若仍显示旧行或末页缺行，在单页 4 秒期限内只重读，不重复点击。末页需有唯一结束标志，且下一页不可用。页数超限、版本漂移、键冲突或数量不符会返回 `partial`，不提供猜测的总数。未声明分页时只计当前可见 DOM，可能不覆盖虚拟列表。空列表需要明确的零总量。
 
 用 `save_query` 保存当前身份和站点的单页只读定义，之后在计划中传 `templateId` 和 `params` 代替命令。只有 `where.equals` 可引用完整的 `{{status}}` 参数。用 `list_queries` 和 `delete_query` 管理。模板保存定义，不缓存答案。不要将秘密写进选择器或常量。录制回放仍需人工确认，详见[录制指南](recording.md)。
 
