@@ -10,95 +10,125 @@ const active = new WeakSet<WebContents>()
 const digest = (value: string | Buffer): string =>
   createHash('sha256').update(value).digest('base64url')
 
-// Runs in Personae's isolated world. Install before sampling so a synchronous
-// change between the sample and the long poll cannot disappear.
-function sample(token: string, subscribe: boolean): unknown {
-  if (subscribe) {
-    const navigation = Reflect.get(window, 'navigation') as EventTarget | undefined
-    let stop!: () => void
-    const dirty = new Promise<void>((resolve) => {
-      const observer = new MutationObserver(() => stop())
-      stop = () => {
-        observer.disconnect()
-        navigation?.removeEventListener('currententrychange', stop)
-        removeEventListener('change', stop, true)
-        removeEventListener('popstate', stop)
-        removeEventListener('hashchange', stop)
-        resolve()
-      }
-      observer.observe(document, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        characterData: true
-      })
-      navigation?.addEventListener('currententrychange', stop)
-      addEventListener('change', stop, true)
-      addEventListener('popstate', stop)
-      addEventListener('hashchange', stop)
-    })
-    Reflect.set(window, token, { dirty, stop })
-  }
-  const text = document.body?.innerText ?? ''
-  const nodes = document.querySelectorAll<HTMLElement>(
-    'a[href],button,input:not([type=hidden]),textarea,select,summary,[role]'
-  )
-  const state: unknown[] = []
-  for (let i = 0; i < Math.min(nodes.length, 512); i++) {
-    const el = nodes[i]
-    state.push([
-      el.localName,
-      el.getAttribute('aria-label')?.slice(0, 120),
-      el.getAttribute('aria-expanded')?.slice(0, 12),
-      el.matches(':disabled,[aria-disabled=true]'),
-      el.matches(':checked,[aria-checked=true]')
-    ])
-  }
-  return {
-    text: text.slice(0, 50000),
-    route: location.href,
-    state,
-    controls: nodes.length,
-    textLength: text.length,
-    truncated: text.length > 50000 || nodes.length > 512
-  }
-}
-
-async function domUpdate(
-  context: PageWorld,
-  previous: Cursor | undefined,
-  token: string,
-  check: () => void
-): Promise<Update> {
-  const read = async (subscribe: boolean): Promise<Update> => {
-    check()
-    const { text, route, state, ...summary } = (await context.evaluate(
-      '(' + sample.toString() + ')(' + JSON.stringify(token) + ',' + subscribe + ')'
-    )) as {
-      text: string
-      route: string
-      state: unknown
-      controls: number
-      textLength: number
-      truncated: boolean
+// Serialized into the isolated world. Compare there so unrelated mutations
+// never ship page text, links or form values across CDP.
+function sample(token: string, timeout: number, prior?: Marks): Update | Promise<Update> {
+  // Non-security change fingerprints also work on HTTP pages without SubtleCrypto.
+  // Include the tail too, so equal-length edits beyond the summary limits count.
+  function mark(value: string): string {
+    let a = 0x811c9dc5
+    let b = 5381
+    for (let i = 0; i < value.length; i++) {
+      const code = value.charCodeAt(i)
+      a = Math.imul(a ^ code, 16777619)
+      b = Math.imul(b, 33) ^ code
     }
-    const marks = {
-      text: digest(summary.textLength + ':' + text),
-      route: digest(route),
-      controls: digest(summary.controls + ':' + JSON.stringify(state))
+    return value.length + ':' + a + ':' + b
+  }
+  function read(): Update | undefined {
+    const text = document.body?.innerText ?? ''
+    const nodes = document.querySelectorAll<HTMLElement>(
+      'a[href],button,input:not([type=hidden]),textarea,select,summary,[role]'
+    )
+    const state: string[] = []
+    for (const el of nodes) {
+      state.push(
+        mark(
+          JSON.stringify([
+            el.localName,
+            el.getAttribute('role'),
+            el.getAttribute('aria-label'),
+            el.getAttribute('aria-expanded'),
+            el.getAttribute('aria-checked'),
+            el.getAttribute('aria-hidden'),
+            el.getAttribute('aria-selected'),
+            el.getAttribute('aria-pressed'),
+            el instanceof HTMLAnchorElement ? el.href : el.getAttribute('href'),
+            el.getAttribute('type'),
+            el.getAttribute('placeholder'),
+            el.matches(':disabled,[aria-disabled=true]'),
+            el.matches(':checked'),
+            el.matches(':read-only'),
+            el.checkVisibility({ visibilityProperty: true }),
+            (el instanceof HTMLInputElement && el.type !== 'password') ||
+            el instanceof HTMLTextAreaElement ||
+            el instanceof HTMLSelectElement
+              ? el.value
+              : undefined
+          ])
+        )
+      )
     }
+    const marks = { text: mark(text), route: mark(location.href), controls: mark(state.join('|')) }
     const fields = Object.entries(marks)
-      .filter(([k, v]) => previous?.marks[k] !== v)
+      .filter(([k, v]) => prior?.[k] !== v)
       .map(([k]) => k)
-    return { marks, payload: { ...summary, fields } }
+    if (!fields.length) return
+    return {
+      marks,
+      payload: {
+        fields,
+        controls: nodes.length,
+        textLength: text.length,
+        truncated: text.length > 50000 || nodes.length > 512
+      }
+    }
   }
-  const first = await read(!!previous)
-  if (!previous || (first.payload.fields as string[]).length) return first
-  check()
-  await context.evaluate('window[' + JSON.stringify(token) + '].dirty')
-  const next = await read(false)
-  next.payload.dirty = true
-  return next
+
+  // Sampling and registration are synchronous within one renderer task.
+  const first = read()
+  if (first) return first
+  return new Promise((resolve, reject) => {
+    const listeners = new AbortController()
+    const observer = new MutationObserver(schedule)
+    let timer: number | undefined
+    let delay = 40
+    // A debugger detach can prevent the host's normal cleanup from arriving.
+    const expiry = window.setTimeout(cancel, timeout + 1000)
+    function cancel(): void {
+      stop()
+      reject(Error('WATCH_TIMEOUT'))
+    }
+    function stop(): void {
+      observer.disconnect()
+      listeners.abort()
+      clearTimeout(timer)
+      clearTimeout(expiry)
+      Reflect.deleteProperty(window, token)
+    }
+    function schedule(): void {
+      if (timer !== undefined) return
+      // Coalesce bursts without postponing the check indefinitely on a busy page.
+      timer = window.setTimeout(() => {
+        timer = undefined
+        try {
+          const start = performance.now()
+          const update = read()
+          if (!update) {
+            // Back off on very large, continuously mutating documents.
+            delay = Math.max(40, Math.min(400, (performance.now() - start) * 4))
+            return
+          }
+          stop()
+          resolve(update)
+        } catch (error) {
+          stop()
+          reject(error)
+        }
+      }, delay)
+    }
+    Reflect.set(window, token, { stop: cancel })
+    observer.observe(document, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      characterData: true
+    })
+    const navigation = Reflect.get(window, 'navigation') as EventTarget | undefined
+    navigation?.addEventListener('currententrychange', schedule, { signal: listeners.signal })
+    for (const event of ['input', 'change', 'popstate', 'hashchange'])
+      addEventListener(event, schedule, { capture: true, signal: listeners.signal })
+  })
 }
 
 // One pending frame per request. Never keep pixels or encoded images in a cursor.
@@ -215,10 +245,12 @@ export async function watchPage(
     await Promise.race([watchDialogs(wc), interrupted])
     context = await Promise.race([world(wc), interrupted])
     check()
-    if (prior && prior.context !== context) throw Error('STALE_CURSOR')
+    if (prior && !prior.context.sameDocument(context)) throw Error('STALE_CURSOR')
     const update = visual
       ? visualUpdate(wc, prior, controller.signal)
-      : domUpdate(context, prior, token, check)
+      : (context.evaluate(
+          `(${sample.toString()})(...${JSON.stringify([token, timeout, prior?.marks])})`
+        ) as Promise<Update>)
     const { marks, payload } = await Promise.race([update, interrupted])
     check()
     history.set(key, { id: token, context, marks })
@@ -241,7 +273,7 @@ export async function watchPage(
     controller.abort()
     if (context && prior && !visual && !wc.isDestroyed()) {
       const item = 'window[' + JSON.stringify(token) + ']'
-      void context.evaluate(item + '?.stop(); delete ' + item).catch(() => {})
+      void context.evaluate(item + '?.stop()').catch(() => {})
     }
     active.delete(wc)
   }
