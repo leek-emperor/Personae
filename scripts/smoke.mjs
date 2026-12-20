@@ -9,9 +9,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { createClient } from '../packages/personae-mcp/client.mjs'
 import electron from 'electron'
+const benchmark = process.env.PERSONAE_BENCH === '1' ? await import('./bench-browser.mjs') : null
 const home = mkdtempSync(join(tmpdir(), 'personae-check-'))
-const site = createServer((_, res) => {
+const site = createServer((req, res) => {
   res.setHeader('content-type', 'text/html')
+  if (benchmark && req.url === '/report') return res.end(benchmark.report)
   res.end(
     '<title>Demo</title><button onclick="confirm(1)">Ask</button><input aria-label="Search"><button onclick="this.textContent=123">Save</button><div id="note">ok</div><iframe srcdoc="<button>Child</button>"></iframe>' +
       Array.from({ length: 100 }, (_, i) => '<button>Action ' + i + '</button>').join('')
@@ -87,6 +89,12 @@ try {
   assert.equal((await call('click', { text: 'Ask' })).interrupted, true)
   assert.equal((await call('get_dialog')).type, 'confirm')
   await call('handle_dialog', { accept: false })
+  if (benchmark) {
+    const target = (await agent.call('list_identities')).find((item) => item.id === 'a').targetId
+    assert.ok(target)
+    await call('navigate', { target, url: homeUrl + 'report' })
+    await benchmark.measure(agent, { identity: 'a', target })
+  }
   await call('release_session')
   await other.call('acquire_session', { identity: 'a' })
   console.log('PASS')

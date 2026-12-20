@@ -1,6 +1,6 @@
 # Personae 0.4
 
-[中文](README.zh-CN.md) · [Client guide](packages/personae-mcp/README.md) · [Private relay](scripts/remote/README.md) · [0.3 verification notes](docs/v0.3.md)
+[中文](README.zh-CN.md) · [Client guide](packages/personae-mcp/README.md) · [Agent Skill](packages/personae-mcp/skills/personae/SKILL.md) · [Private relay](scripts/remote/README.md) · [0.3 verification notes](docs/v0.3.md)
 
 Identities open inside the workspace. Switch identities in the title bar, use Detach to move a live browser to its own window and Dock to bring it back. Tabs and form state stay intact. Record actions across tabs and return to Recorder to review them.
 
