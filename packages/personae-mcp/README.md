@@ -55,7 +55,7 @@ try {
 }
 ```
 
-Use one client per independent task. Calls return the desktop's JSON result. The optional third argument accepts `{ signal }`. Cancelling a request stops waiting for its response. Check page state before retrying a mutation.
+Use one client per independent task. Calls return the desktop's JSON result. The optional third argument accepts `{ signal }`. Cancellation interrupts remaining plan steps. An action already dispatched may still complete. Check its receipt and the page before continuing.
 
 ## Workflow guide
 
@@ -91,6 +91,43 @@ const result = await client.withSession('work', async ({ call, batch }) => {
 ```
 
 Await all calls inside the callback. The client attempts release even on failure. A failed batch can leave earlier page changes in place. Inspect the page before retrying.
+
+## Browser plans
+
+Check `doctor.capabilities` once per connection. Use `act` with `mode: "plan"` when `plan` is 1. Pin an identity **ID** and a tab **ID** from `list_tabs`. On older desktops, keep using structured batches. Never silently replay writes on a different client or tab.
+
+```sh
+personae batch --session report-1 --stdin <<'JSON'
+{
+  "identity": "work", "target": "tab-12", "mode": "plan",
+  "commands": [{
+    "name": "collect", "as": "review",
+    "args": {
+      "rows": "#report tr[data-id]", "key": "data-id",
+      "where": {"field": "data-state", "equals": "review"},
+      "reduce": "countDistinct"
+    }
+  }]
+}
+JSON
+personae release_session --identity work --session report-1
+```
+
+- **Results.** Check `state`, then `data.review.complete` and `scope`. A DOM count covers only visible matching rows in the rendered document. For a full report provide a `total` selector with the unfiltered unique count. Empty results require a visible zero. For pagination specify `version` with a stable dataset marker and `pages: {next, cursor, end, max}`. Start at page 1, render the page number and rows together and hide or disable Next on the last page. Nonnumeric cursors require `total`. A partial result cannot establish a count.
+- **Branches.** Attach `expect: {found: {selector: "#loaded"}}` to a click, fill, select or press. Follow immediately with `{"name":"get_text","args":{"ref":"#status"},"when":"found","as":"status"}`. Use new, unique conditions tied to the operation. The page must stay in the same document. Read `outcome` and `data.status`. Use `load_skill` sections `plan` and `collect` for details.
+- **Receipts.** Choose a fresh `runId` before a write. On interruption request `plan_receipt` with identity and run ID through the same client. For 15 minutes while the desktop stays running, repeating the identical request with that ID returns metadata only. Different inputs conflict. `unverified` lists dispatched steps without a confirmed outcome. Inspect the page after unknown results, expired receipts, restarts or any interruption. A completed plan alone does not establish a successful submission.
+- **Reusable queries.** Call `save_query` with identity, target and named read commands. Only `get_url`, CSS `get_text` and single-page `collect` are supported. Use `"equals":"{{status}}"` for a parameter. Supply `templateId` and `params: {"status":"review"}` in place of commands for later plans on the same identity and origin. Definitions are stored locally. Keep secrets out of them. Manage them with `list_queries` and `delete_query`.
+- **Live observations.** Call `watch_page` with identity and target. Pass the returned cursor as `since` for the next change. Set `visual: true` only for authorized screen content. This sends a JPEG of the tab to the caller. A single observer can overlap the same owner's actions. Stop or abort it when done.
+
+```js
+await client.withSession('work', async ({ watch }) => {
+  for await (const update of watch({ target: 'tab-12', limit: 10, timeoutMs: 2000 })) {
+    console.log(update.fields)
+  }
+})
+```
+
+For MCP hosts that refresh their tool list after notifications, set `PERSONAE_MCP_PROFILE=compact` on the stdio process. It starts with nine tools. Use `load_skill` with a tool's name as the section to reveal it. Successful single-page counts without an explicit run ID return only state and named data. Other hosts can keep the default full catalog.
 
 ### Desktop setup
 

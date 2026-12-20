@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 const count = 300
 const rows = Array.from({ length: count }, (_, i) => {
   const id = i % 250
-  return `<div id="r${i}">article-${id}|${id % 2 ? 'draft' : 'review'}|标题${id % 5}</div>`
+  return `<div id="r${i}" data-id="${id}" data-state="${id % 2 ? 'draft' : 'review'}">article-${id}|${id % 2 ? 'draft' : 'review'}|标题${id % 5}</div>`
 })
 export const report = '<section id="report">' + rows.join('') + '</section>'
 
@@ -39,6 +39,25 @@ export async function measure(agent, scope) {
       }
       return lines
     },
+    async collect(call) {
+      const plan = await call('act', {
+        mode: 'plan',
+        commands: [
+          {
+            name: 'collect',
+            as: 'review',
+            args: {
+              rows: '#report > div',
+              key: 'data-id',
+              where: { field: 'data-state', equals: 'review' },
+              reduce: 'countDistinct'
+            }
+          }
+        ]
+      })
+      assert.equal(plan.state, 'done', JSON.stringify(plan))
+      return { review: plan.data.review.count, complete: plan.data.review.complete }
+    },
     async region(call) {
       return (await call('get_text', { ref: '#report' })).split('\n')
     }
@@ -55,7 +74,8 @@ export async function measure(agent, scope) {
         return data
       }
       const start = performance.now()
-      const summary = summarize(await read(call))
+      const data = await read(call)
+      const summary = Array.isArray(data) ? summarize(data) : data
       const ms = performance.now() - start
       assert.deepEqual(summary, { review: 125, complete: true })
       if (round < 3) continue

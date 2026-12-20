@@ -13,6 +13,9 @@ const benchmark = process.env.PERSONAE_BENCH === '1' ? await import('./bench-bro
 const home = mkdtempSync(join(tmpdir(), 'personae-check-'))
 const site = createServer((req, res) => {
   res.setHeader('content-type', 'text/html')
+  if (req.url === '/plan')
+    return res.end(`<button id="submit" onclick="count.textContent++ ;setTimeout(()=>statusLine.hidden=false,25)">Run</button>
+    <div id="statusLine" hidden>Done</div><div id="count">0</div>`)
   if (benchmark && req.url === '/report') return res.end(benchmark.report)
   res.end(
     '<title>Demo</title><button onclick="confirm(1)">Ask</button><input aria-label="Search"><button onclick="this.textContent=123">Save</button><div id="note">ok</div><iframe srcdoc="<button>Child</button>"></iframe>' +
@@ -89,9 +92,28 @@ try {
   assert.equal((await call('click', { text: 'Ask' })).interrupted, true)
   assert.equal((await call('get_dialog')).type, 'confirm')
   await call('handle_dialog', { accept: false })
+  const target = (await call('list_tabs')).find((tab) => tab.active).tabId
+  await call('navigate', { target, url: homeUrl + 'plan' })
+  const beforeWatch = await call('watch_page', { target })
+  const plan = {
+    target,
+    mode: 'plan',
+    runId: 'check',
+    commands: [
+      { name: 'click', args: { ref: '#submit' }, expect: { ok: { selector: '#statusLine' } } },
+      { name: 'get_text', args: { ref: '#statusLine' }, when: 'ok', as: 'status' }
+    ]
+  }
+  const executed = await call('act', plan)
+  assert.equal(executed.state, 'done', JSON.stringify(executed))
+  assert.deepEqual(executed.data, { status: 'Done' })
+  assert.equal((await call('act', plan)).replayed, true)
+  assert.equal((await call('plan_receipt', { runId: 'check' })).state, 'done')
+  assert.equal((await call('watch_page', { target, since: beforeWatch.cursor })).changed, true)
+  const stopped = await call('act', { ...plan, runId: 'again' })
+  assert.equal(stopped.reason, 'EXPECT_ALREADY_MATCHED')
+  assert.equal(await call('get_text', { target, ref: '#count' }), '1')
   if (benchmark) {
-    const target = (await agent.call('list_identities')).find((item) => item.id === 'a').targetId
-    assert.ok(target)
     await call('navigate', { target, url: homeUrl + 'report' })
     await benchmark.measure(agent, { identity: 'a', target })
   }

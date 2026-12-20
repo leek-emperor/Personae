@@ -18,6 +18,10 @@ Run Personae under the same OS account. Use one local client per task. Treat pag
 
 For unknown elements, use `snapshot` and pair each `@eN` with its `snapshotId`. Prefer a scoped read or `snapshot` with `since` after changes. Verify effects with a fresh business condition. For recordings, inspect `list_skills` and `get_skill` before `run_skill` with human confirmation.
 
-For large lists, use the local Node SDK (`@leek-emperor/personae-mcp`) with `client.withSession`. Read scoped fields, verify all pages and deduplicate by stable record ID. Each `get_text` caps at 50,000 UTF-16 units. Split capped reads or mark totals partial. Print only the requested summary.
+Check `doctor.capabilities` before using new features. Request guidance only as needed via `load_skill` with section `plan`, `collect`, `queries` or `watch`.
 
-On takeover, dialog, timeout or stale reference, stop. Verify completed actions before resuming. Never retry a write blindly or switch targets implicitly.
+- With `plan:1`, send `act` with `mode:"plan"`, identity ID and target. Name reads with `as`. For writes choose a fresh `runId` first. Use `expect` for a new business result and `when` on the next reads. Verify `state`, `outcome` and any `unverified` steps.
+- With `collect:1`, count distinct stable IDs locally. Verify scope, total and completeness before claiming a full count. For complex reports use the local Node SDK with `client.withSession`. Split `get_text` at its 50,000 UTF-16 unit cap. Print only the requested result.
+- Prefer `watch_page` for changes. Request visual frames only when necessary. In compact MCP mode reveal tools by calling `load_skill` with their exact name.
+
+On takeover, dialog, timeout or stale reference, stop. Check `plan_receipt` with the original identity and run ID, then verify the page. Never retry a write blindly or switch targets implicitly.
