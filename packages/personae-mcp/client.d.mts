@@ -44,7 +44,11 @@ export interface Commands {
   delete_query: { identity: string, templateId: string }
   eval_js: { identity: string, target?: string, frame?: string, expression: string }
 }
-export type CollectArgs = { rows: string, key: string, reduce: "countDistinct", where?: { field: string, equals: string }, pages?: { next: string, cursor: string, end: string, max: number }, version?: string, total?: string }
+type CollectFields = { rows: string, key: string, reduce: "countDistinct", where?: { field: string, equals: string }, pages?: { next: string, cursor: string, end: string, max: number }, version?: string, total?: string }
+export type CollectArgs = CollectFields & (
+  | { pages?: never }
+  | Required<Pick<CollectFields, 'pages' | 'version' | 'total'>>
+)
 export type QueryStep =
   | { name: 'get_text', args: { ref: string }, as: string }
   | { name: 'get_url', as: string }

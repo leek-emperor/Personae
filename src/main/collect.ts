@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from 'node:timers/promises'
+
 type Args = Record<string, unknown>
 type Helpers = {
   evaluate: (expression: string) => Promise<unknown>
@@ -151,6 +153,7 @@ export async function collect(
     reason
   })
   if (pages && !version) return partial('VERSION_REQUIRED')
+  if (pages && !total) return partial('TOTAL_REQUIRED')
   const check = (): void => {
     signal.throwIfAborted()
     guard()
@@ -160,6 +163,11 @@ export async function collect(
   let source: { version: string; total?: number } | undefined
   let previous = ''
   let waitUntil = Date.now() + 4000
+  const waitForRows = async (): Promise<boolean> => {
+    if (Date.now() + 100 >= waitUntil) return false
+    await sleep(100, undefined, { signal })
+    return true
+  }
   for (;;) {
     check()
     const snapshot = await readBefore(
@@ -171,6 +179,12 @@ export async function collect(
     check()
     if ('reason' in snapshot) {
       if (snapshot.reason === 'UNCHANGED_CURSOR') continue
+      if (
+        pages &&
+        (snapshot.reason === 'PAGE_BUSY' || snapshot.reason === 'NO_ROWS') &&
+        (await waitForRows())
+      )
+        continue
       return partial(snapshot.reason)
     }
     if ('count' in snapshot) return { complete: true, scope, pages: 1, count: snapshot.count }
@@ -180,22 +194,25 @@ export async function collect(
     if (snapshot.total !== source.total) return partial('TOTAL_CHANGED')
     if (pages) {
       if (visited.has(cursor)) return partial('CURSOR_LOOP')
-      if (/^\d+$/.test(cursor)) {
-        if (Number(cursor) !== read + 1) return partial('CURSOR_GAP')
-      } else if (!total) return partial('TOTAL_REQUIRED')
-      visited.add(cursor)
+      if (/^\d+$/.test(cursor) && Number(cursor) !== read + 1) return partial('CURSOR_GAP')
     }
-    const before = values.size
+    // A cursor can change before the old rows are replaced or the last
+    // chunk arrives. Retry only the read, never Next or a partial merge.
+    let size = values.size
     for (const [id, value] of entries) {
-      if (values.has(id) && values.get(id) !== value) return partial('KEY_CONFLICT')
-      values.set(id, value)
-      if (values.size > 50000) return partial('ROW_LIMIT')
+      if (!values.has(id)) size++
+      else if (values.get(id) !== value) return partial('KEY_CONFLICT')
     }
-    if (previous && before === values.size) return partial('NO_PROGRESS')
+    if (source.total === undefined) return partial('INVALID_TOTAL')
+    if (size > source.total) return partial('TOTAL_MISMATCH')
+    if ((previous && size === values.size) || (snapshot.end && size < source.total)) {
+      if (await waitForRows()) continue
+      return partial(snapshot.end ? 'TOTAL_MISMATCH' : 'NO_PROGRESS')
+    }
+    visited.add(cursor)
+    for (const [id, value] of entries) values.set(id, value)
     read++
     if (snapshot.end) {
-      if (source.total !== undefined && values.size !== source.total)
-        return partial('TOTAL_MISMATCH')
       let count = 0
       for (const value of values.values()) if (!where || value === where.equals) count++
       return { complete: true as const, scope, pages: read, count }

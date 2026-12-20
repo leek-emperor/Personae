@@ -36,12 +36,13 @@ const object = (properties, required = Object.keys(properties)) => ({
 })
 const selector = { ...str, minLength: 1, maxLength: 1024 }
 const attribute = { ...str, pattern: '^(?:id|data-[a-z0-9_-]{1,63})$' }
+const fieldValue = { ...str, maxLength: 128 }
 export const collectArgs = object(
   {
     rows: selector,
     key: attribute,
     reduce: { ...str, enum: ['countDistinct'] },
-    where: object({ field: attribute, equals: str }),
+    where: object({ field: attribute, equals: fieldValue }),
     pages: object({
       next: selector,
       cursor: selector,
@@ -53,6 +54,7 @@ export const collectArgs = object(
   },
   ['rows', 'key', 'reduce']
 )
+collectArgs.dependentRequired = { pages: ['version', 'total'] }
 
 export const queryNames = ['get_text', 'get_url', 'collect']
 export const triggerNames = ['click', 'fill', 'press', 'select']
@@ -257,7 +259,7 @@ tool(
     runId: keyId,
     timeoutMs,
     templateId: keyId,
-    params: { type: 'object', additionalProperties: str }
+    params: { type: 'object', additionalProperties: fieldValue }
   }
 )
 tool(
@@ -319,6 +321,12 @@ function validate(value, schema, path) {
   if (schema.type === 'object') {
     if (!value || typeof value !== 'object' || Array.isArray(value)) bad('expected an object')
     for (const key of schema.required ?? []) if (!Object.hasOwn(value, key)) bad('requires ' + key)
+    if (schema.dependentRequired) {
+      for (const [key, deps] of Object.entries(schema.dependentRequired)) {
+        if (!Object.hasOwn(value, key)) continue
+        for (const dep of deps) if (!Object.hasOwn(value, dep)) bad(key + ' requires ' + dep)
+      }
+    }
     for (const [key, v] of Object.entries(value)) {
       const sub = Object.hasOwn(schema.properties ?? {}, key)
         ? schema.properties[key]

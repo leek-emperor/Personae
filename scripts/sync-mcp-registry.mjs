@@ -125,7 +125,11 @@ writeFileSync(
 export interface Commands {
 ${fields}
 }
-export type CollectArgs = ${tsType(collectArgs)}
+type CollectFields = ${tsType(collectArgs)}
+export type CollectArgs = CollectFields & (
+  | { pages?: never }
+  | Required<Pick<CollectFields, 'pages' | ${names(collectArgs.dependentRequired.pages)}>>
+)
 export type QueryStep =
   | { name: 'get_text', args: { ref: string }, as: string }
   | { name: 'get_url', as: string }
