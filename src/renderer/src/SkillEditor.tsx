@@ -1,6 +1,6 @@
 import { RecordingTab, RecordingTabs } from './RecordingTab'
 import { useState } from 'react'
-import type { Skill, RecordedStep } from '../../shared/recording'
+import { isSuccessSelector, type Skill, type RecordedStep } from '../../shared/recording'
 import type { Invoke, Perform, Translate } from './SkillLibrary'
 
 export function SkillEditor({
@@ -121,7 +121,10 @@ export function SkillEditor({
           </button>
           {s.action !== 'manual' && (
             <details>
-              <summary>{t('定位方式', 'CSS selector')}</summary>
+              <summary>
+                {t('定位方式与成功条件', 'Target and success condition')}
+                {s.successSelector && ' · ' + s.successSelector}
+              </summary>
               <input
                 aria-label="CSS"
                 value={s.selector}
@@ -149,6 +152,35 @@ export function SkillEditor({
                 {t('在当前页检查定位', 'Check on current page')}
               </button>
               {match?.step === s && <small role="status">{match.message}</small>}
+              <label>
+                {t(
+                  '操作后应出现的元素（可选）',
+                  'Element that should appear after this action (optional)'
+                )}
+                <input
+                  value={s.successSelector ?? ''}
+                  onChange={(e) => edit(i, { successSelector: e.target.value || undefined })}
+                  autoComplete="off"
+                  maxLength={82}
+                  placeholder="#results"
+                  aria-invalid={!!s.successSelector && !isSuccessSelector(s.successSelector)}
+                />
+              </label>
+              {s.successSelector && !isSuccessSelector(s.successSelector) ? (
+                <small role="alert">
+                  {t(
+                    '请使用 #标识、.类名或 [data-testid="done"]，仅限英文标识，不含敏感数据。',
+                    'Use #id, .class or [data-testid="done"] with a public, non-sensitive identifier.'
+                  )}
+                </small>
+              ) : (
+                <small>
+                  {t(
+                    '例如保存后才显示的 .saved。仅检查同一页，10 秒内未出现唯一匹配就停止。',
+                    'For example, .saved appears after saving. Replay stops unless exactly one new match appears in the same document within 10 seconds.'
+                  )}
+                </small>
+              )}
             </details>
           )}
         </div>
@@ -180,7 +212,13 @@ export function SkillEditor({
         <button
           className="primary"
           disabled={
-            !draft.title.trim() || !draft.steps.length || draft.steps.some((s) => s.param === '')
+            !draft.title.trim() ||
+            !draft.steps.length ||
+            draft.steps.some(
+              (s) =>
+                s.param === '' ||
+                (s.successSelector !== undefined && !isSuccessSelector(s.successSelector))
+            )
           }
           onClick={() =>
             perform(async () => {

@@ -2,7 +2,8 @@ import { identityChanged } from './events'
 import { dialog, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFile, stat, writeFile } from 'node:fs/promises'
-import { setTimeout as wait } from 'node:timers/promises'
+import { arm, waitFor } from './page-watch'
+import { currentDialog, watchDialogs } from './page-context'
 import { identityManager } from './identity'
 import { recordingPage } from './recording-page'
 import {
@@ -21,7 +22,7 @@ const captures = new Map<
   string,
   { skill: Skill; stop: () => void; active: boolean; reason: string }
 >()
-const running = new Map<string, { step: number; total: number; stopped: boolean }>()
+const running = new Map<string, { step: number; total: number; controller: AbortController }>()
 let notifyEnd: ((id: string) => void) | undefined
 
 export function onRecordingEnd(callback: (id: string) => void): void {
@@ -43,6 +44,16 @@ function pageScript(
 type CaptureTarget = ReturnType<typeof identityManager.recordingPages>[number]
 const observers = new Map<string, () => void>()
 let watching = false
+
+function observeTabs(id: string, update: () => void): void {
+  if (!watching) {
+    identityManager.onChange(() => {
+      for (const observe of observers.values()) observe()
+    })
+    watching = true
+  }
+  observers.set(id, update)
+}
 
 async function start(id: string): Promise<void> {
   if (captures.has(id) || running.has(id)) throw Error('RECORDER_BUSY')
@@ -135,16 +146,10 @@ async function start(id: string): Promise<void> {
     if (!pages.length) finish('CLOSED')
     return Promise.all(pages.filter((t) => !cleanup.has(t.page)).map(observe))
   }
-  if (!watching) {
-    identityManager.onChange(() => {
-      for (const observe of observers.values()) observe()
-    })
-    watching = true
-  }
   const deadline = setTimeout(() => finish('TIMEOUT'), 15 * 60 * 1000)
   captures.set(id, capture)
   identityChanged()
-  observers.set(id, sync)
+  observeTabs(id, sync)
   await sync()
   if (!capture.active) {
     captures.delete(id)
@@ -161,7 +166,8 @@ async function resolveTab(
   id: string,
   step: RecordedStep,
   state: Bindings,
-  check: () => void
+  check: () => void,
+  signal: AbortSignal
 ): Promise<WebContents> {
   const tab = step.tab ?? 1
   const bound = state.pages.get(tab)
@@ -171,10 +177,9 @@ async function resolveTab(
     if (step.openedBy) {
       const parent = state.pages.get(step.openedBy)
       if (parent === undefined) throw Error('TAB_MISSING')
-      const deadline = Date.now() + 5000
-      while (!target && Date.now() < deadline) {
+      const assigned = new Set(state.pages.values())
+      const matchingChild = (): CaptureTarget | undefined => {
         check()
-        const assigned = new Set(state.pages.values())
         const candidates = pages().filter(
           (t) =>
             t.opener === 'tab-' + parent &&
@@ -185,10 +190,33 @@ async function resolveTab(
             cleanStartUrl(t.page.getURL()) === step.tabUrl
         )
         if (candidates.length > 1) throw Error('TAB_AMBIGUOUS')
-        target = candidates[0]
-        if (!target) await wait(100)
+        return candidates[0]
       }
-      if (!target) throw Error(step.popup ? 'POPUP_MISSING' : 'TAB_MISSING')
+      // Subscribe before the initial check. A popup often exists before its URL commits.
+      let cleanup: () => void
+      target = await new Promise<CaptureTarget>((resolve, reject) => {
+        const abort = (): void => reject(Error('STOPPED'))
+        const timer = setTimeout(
+          () => reject(Error(step.popup ? 'POPUP_MISSING' : 'TAB_MISSING')),
+          5000
+        )
+        const update = (): void => {
+          try {
+            const child = matchingChild()
+            if (child) resolve(child)
+          } catch (err) {
+            reject(err)
+          }
+        }
+        observeTabs(id, update)
+        signal.addEventListener('abort', abort, { once: true })
+        cleanup = () => {
+          observers.delete(id)
+          clearTimeout(timer)
+          signal.removeEventListener('abort', abort)
+        }
+        update()
+      }).finally(() => cleanup())
     } else {
       check()
       const created = (await identityManager.command('create_tab', {
@@ -208,13 +236,97 @@ async function resolveTab(
   return target.page
 }
 
+// The only operation that may mutate the document. Never retry an uncertain result.
+// A synchronous JS dialog can suspend executeJavaScript until a person answers it.
+async function performStep(
+  target: WebContents,
+  step: RecordedStep,
+  value: string,
+  nativeClick: boolean,
+  check: () => void
+): Promise<string> {
+  check()
+  const dbg = target.debugger
+  let notify: (result: string) => void
+  const dialogOpened = new Promise<string>((resolve) => {
+    notify = resolve
+  })
+  const onEvent = (_: Electron.Event, method: string): void => {
+    if (method === 'Page.javascriptDialogOpening') notify('DIALOG_INTERRUPTED')
+  }
+  dbg.on('message', onEvent)
+  try {
+    const reason = await Promise.race([
+      dialogOpened,
+      pageScript(target, { step, value, nativeClick })
+    ])
+    if (!reason.startsWith('POINT:')) return reason
+    check()
+    const [x, y] = JSON.parse(reason.slice(6))
+    target.focus()
+    target.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
+    target.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
+    return 'OK'
+  } catch {
+    return 'VERIFY_PAGE'
+  } finally {
+    dbg.off('message', onEvent)
+  }
+}
+
+async function runStep(
+  target: WebContents,
+  step: RecordedStep,
+  value: string,
+  nativeClick: boolean,
+  check: () => void,
+  signal: AbortSignal
+): Promise<string> {
+  if (step.action === 'manual') return 'MANUAL_STEP'
+  await watchDialogs(target)
+  check()
+  // Wait only for conditions that are safe to re-evaluate. The action itself
+  // rechecks origin, uniqueness, visibility, label and hit target in one call.
+  await waitFor(
+    target,
+    {
+      selector: ':is(' + step.selector + '):not(:disabled,[aria-disabled="true"])',
+      timeoutMs: 5000
+    },
+    check,
+    signal
+  )
+  const watch = step.successSelector
+    ? await arm(target, undefined, { success: { selector: step.successSelector } }, check, signal)
+    : undefined
+  try {
+    const reason = await performStep(target, step, value, nativeClick, check)
+    if (reason !== 'OK' || !watch) return reason
+    try {
+      await watch.confirm([])
+      check()
+      return 'OK'
+    } catch {
+      if (signal.aborted) return 'STOPPED'
+      if (currentDialog(target)) return 'DIALOG_INTERRUPTED'
+      return 'RESULT_UNVERIFIED'
+    }
+  } finally {
+    await watch?.dispose()
+  }
+}
+
 async function replay(
   id: string,
   args: Record<string, unknown>,
-  guard: () => void
+  guard: () => void,
+  external?: AbortSignal
 ): Promise<ReplayResult> {
   if (isRecording(id) || running.has(id)) throw Error('RECORDER_BUSY')
-  const progress = { step: 0, total: 0, stopped: false }
+  const progress = { step: 0, total: 0, controller: new AbortController() }
+  const signal = external
+    ? AbortSignal.any([external, progress.controller.signal])
+    : progress.controller.signal
   running.set(id, progress)
   try {
     const skill = await readSkill(args.skillId)
@@ -246,12 +358,15 @@ async function replay(
           step.origin,
           step.action,
           step.label || step.selector.slice(-80),
-          step.param
+          step.param,
+          step.successSelector && (zh ? '等待出现 ' : 'Wait for ') + step.successSelector
         ].join(' ')
       )
       .join('\n')
     guard()
+    if (signal.aborted) return { ok: false, completed: 0, reason: 'CANCELLED' }
     const { response } = await dialog.showMessageBox({
+      signal,
       type: 'warning',
       buttons: zh ? ['取消', '确认执行'] : ['Cancel', 'Run skill'],
       defaultId: 0,
@@ -269,100 +384,77 @@ async function replay(
     })
     if (response !== 1) return { ok: false, completed: 0, reason: 'CANCELLED' }
     guard()
-    if (progress.stopped) return { ok: false, completed: 0, reason: 'CANCELLED' }
+    if (signal.aborted) return { ok: false, completed: 0, reason: 'CANCELLED' }
     if (page.isDestroyed() || page !== identityManager.page(id))
       return { ok: false, completed: 0, failedAt: from, reason: 'TAB_CHANGED' }
     const multi = skill.steps.some((s) => (s.tab ?? 1) > 1)
     const fingerprint = JSON.stringify(skill)
     const previous = resumes.get(id)
-    if (multi && from > 1 && previous?.skill !== fingerprint)
+    if (
+      from > 1 &&
+      (previous?.skill !== fingerprint || (!multi && previous.pages.get(1) !== page.id))
+    )
       return { ok: false, completed: 0, failedAt: from, reason: 'TAB_MISSING' }
     const state: Bindings =
-      multi && from > 1 && previous
+      from > 1 && previous
         ? previous
         : {
             skill: fingerprint,
             pages: new Map([[1, page.id]]),
             initial: new Set(identityManager.recordingPages(id).map((t) => t.page.id))
           }
-    if (multi) resumes.set(id, state)
-    else resumes.delete(id)
+    resumes.set(id, state)
     const check = (): void => {
       guard()
-      if (progress.stopped) throw Error('STOPPED')
+      if (signal.aborted) throw Error('STOPPED')
     }
     if (from === 1 && page.getURL() !== skill.startUrl) await page.loadURL(skill.startUrl)
     let completed = 0
     for (const step of remaining) {
       progress.step = from + completed
-      let target: WebContents
+      let reason: string
       try {
-        target = multi ? await resolveTab(id, step, state, check) : page
+        check()
+        const target = multi ? await resolveTab(id, step, state, check, signal) : page
+        const checkTarget = (): void => {
+          check()
+          if (
+            target.isDestroyed() ||
+            (step.popup
+              ? !identityManager.recordingPages(id).some((t) => t.page === target)
+              : target !== identityManager.page(id))
+          )
+            throw Error('TAB_CHANGED')
+          if (currentDialog(target)) throw Error('DIALOG_INTERRUPTED')
+        }
+        const nativeClick =
+          step.action === 'click' &&
+          remaining
+            .slice(completed + 1)
+            .some((s) => s.openedBy === (step.tab ?? 1) && !state.pages.has(s.tab!))
+        reason = await runStep(
+          target,
+          step,
+          step.param ? params[step.param] : '',
+          nativeClick,
+          checkTarget,
+          signal
+        )
       } catch (err) {
-        return {
-          ok: false,
-          completed,
-          failedAt: progress.step,
-          reason: err instanceof Error ? err.message : 'TAB_MISSING'
-        }
-      }
-      let reason = step.action === 'manual' ? 'MANUAL_STEP' : 'WAIT'
-      const deadline = Date.now() + 5000
-      while (reason === 'WAIT' && Date.now() < deadline) {
-        guard()
-        if (progress.stopped) {
-          reason = 'STOPPED'
-          break
-        }
-        if (
-          target.isDestroyed() ||
-          (step.popup
-            ? !identityManager.recordingPages(id).some((t) => t.page === target)
-            : target !== identityManager.page(id))
-        ) {
-          reason = 'TAB_CHANGED'
-          break
-        }
-        if (target.isLoadingMainFrame()) {
-          await wait(100)
-          continue
-        }
-        try {
-          const nativeClick =
-            step.action === 'click' &&
-            remaining
-              .slice(completed + 1)
-              .some((s) => s.openedBy === (step.tab ?? 1) && !state.pages.has(s.tab!))
-          reason = await pageScript(target, {
-            step,
-            value: step.param ? params[step.param] : '',
-            nativeClick
-          })
-          if (reason.startsWith('POINT:')) {
-            check()
-            if (target.isDestroyed() || (!step.popup && target !== identityManager.page(id)))
-              throw Error('TAB_CHANGED')
-            const [x, y] = JSON.parse(reason.slice(6))
-            target.focus()
-            target.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
-            target.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
-            reason = 'OK'
-          }
-        } catch {
-          // The document may have navigated during the click. Never retry an uncertain mutation.
-          reason = 'VERIFY_PAGE'
-        }
-        if (reason === 'WAIT') await wait(200)
+        const message = err instanceof Error ? err.message : ''
+        if (signal.aborted) reason = 'STOPPED'
+        else if (message.startsWith('EXPECT_ALREADY_MATCHED')) reason = 'RESULT_ALREADY_VISIBLE'
+        else if (message.startsWith('WAIT_TIMEOUT')) reason = 'TARGET_MISSING'
+        else reason = /^[A-Z_]+$/.test(message) ? message : 'VERIFY_PAGE'
       }
       if (reason !== 'OK')
         return {
           ok: false,
           completed,
-          failedAt: from + completed,
+          failedAt: progress.step,
           reason: reason === 'WAIT' ? 'TARGET_MISSING' : reason
         }
       completed++
-      await wait(180)
     }
     resumes.delete(id)
     return { ok: true, completed }
@@ -374,7 +466,8 @@ async function replay(
 export async function recorderCommand(
   name: string,
   args: Record<string, unknown>,
-  guard: () => void = () => {}
+  guard: () => void = () => {},
+  signal?: AbortSignal
 ): Promise<unknown> {
   const id = String(args.identity)
   const current = captures.get(id)
@@ -402,18 +495,24 @@ export async function recorderCommand(
     }
     case 'record_halt': {
       const progress = running.get(id)
-      if (progress) progress.stopped = true
+      progress?.controller.abort()
       return { stopped: !!progress }
     }
-    case 'record_status':
+    case 'record_status': {
+      const progress = running.get(id)
       return {
-        progress: running.get(id),
+        progress: progress && {
+          step: progress.step,
+          total: progress.total,
+          stopped: progress.controller.signal.aborted
+        },
         preview: current?.skill.steps.slice(-4),
         active: !!current?.active,
         count: current?.skill.steps.length ?? 0,
         reason: current?.reason,
         draft: !!current
       }
+    }
     case 'record_stop':
       if (!current) throw Error('NO_RECORDING')
       current.stop()
@@ -451,7 +550,7 @@ export async function recorderCommand(
       return { ...skill, markdown: markdown(skill) }
     }
     case 'run_skill':
-      return replay(id, args, guard)
+      return replay(id, args, guard, signal)
     default:
       throw Error('INVALID_RECORDER_COMMAND')
   }

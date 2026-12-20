@@ -9,6 +9,8 @@ export type RecordedStep = {
   selector: string
   label: string
   param?: string
+  /** A single marker that must become visible on this page after the action. */
+  successSelector?: string
 }
 
 export interface Skill {
@@ -30,4 +32,14 @@ export interface ReplayResult {
   completed: number
   failedAt?: number
   reason?: string
+}
+
+// Accept stable markers only. Keep arbitrary form values and URL fragments
+// out of shared success conditions, including on JSON import.
+export function isSuccessSelector(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^(?:[.#][A-Za-z_][\w-]{0,63}|\[(?:data-testid|role)="[A-Za-z_][\w-]{0,63}"\])$/.test(value) &&
+    !/password|token|cookie|secret|\d{6}/i.test(value)
+  )
 }

@@ -2,7 +2,12 @@ import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { RecordedStep, Skill, SkillSummary } from '../shared/recording'
+import {
+  isSuccessSelector,
+  type RecordedStep,
+  type Skill,
+  type SkillSummary
+} from '../shared/recording'
 
 const directory = (): string => join(app.getPath('userData'), 'recorded-skills')
 const file = (id: unknown): string => {
@@ -37,6 +42,11 @@ export function cleanStep(step: RecordedStep): RecordedStep {
   )
     throw Error('INVALID_STEP')
   const result: RecordedStep = { action, selector, origin, label }
+  if (step.successSelector !== undefined) {
+    if (action === 'manual' || !isSuccessSelector(step.successSelector))
+      throw Error('INVALID_SUCCESS_SELECTOR')
+    result.successSelector = step.successSelector
+  }
   const { tab, tabUrl, openedBy, popup } = step
   if (tab !== undefined) {
     if (!Number.isSafeInteger(tab) || tab < 1 || tab > 101) throw Error('INVALID_TAB')
@@ -160,6 +170,8 @@ export function markdown(skill: Skill): string {
         step.origin,
         step.selector && '(`' + escape(step.selector) + '`)',
         step.param && '{{' + step.param + '}}',
+        step.successSelector &&
+          'Wait for a new visible match for `' + escape(step.successSelector) + '`.',
         step.action === 'manual' && 'Stop and ask the user to complete this step.'
       ]
         .filter(Boolean)

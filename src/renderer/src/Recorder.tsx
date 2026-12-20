@@ -99,12 +99,17 @@ export default function Recorder({
               '请先打开此身份的网页，然后重试。',
               'Open this identity on a website first, then retry.'
             )
-          : msg.includes('INVALID_PARAMETER')
+          : msg.includes('INVALID_SUCCESS_SELECTOR')
             ? t(
-                '参数名请以字母、中文或下划线开头，最多 40 个字符。',
-                'Use letters, numbers, underscores or hyphens. Begin with a letter or underscore. Max 40 characters.'
+                '成功条件无效，请使用 #results 或 .saved 等公开的标识。',
+                'Invalid success condition. Use a public marker such as #results or .saved.'
               )
-            : msg
+            : msg.includes('INVALID_PARAMETER')
+              ? t(
+                  '参数名请以字母、中文或下划线开头，最多 40 个字符。',
+                  'Use letters, numbers, underscores or hyphens. Begin with a letter or underscore. Max 40 characters.'
+                )
+              : msg
       )
     } finally {
       setBusy(false)
@@ -238,6 +243,12 @@ export default function Recorder({
                           <RecordingTab step={step} t={t} />
                           {i + 1}. {actions[step.action]}{' '}
                           {step.param || step.label || step.selector} · {step.origin}
+                          {step.successSelector && (
+                            <small>
+                              {t('等待出现 ', 'Wait for ')}
+                              <code>{step.successSelector}</code>
+                            </small>
+                          )}
                         </p>
                       ))}
                     </details>
@@ -282,8 +293,8 @@ export default function Recorder({
                               'Keep the tabs from the last run open to resume. Verify previous actions to avoid duplicate submissions.'
                             )
                           : t(
-                              '将从当前页面继续，请先核对已完成的操作，避免重复提交。',
-                              'Continues from the current page. Verify previous actions to avoid duplicate submissions.'
+                              '请保留上次回放的页面，核对已完成的操作，避免重复提交。',
+                              'Keep the previous replay tab open and check completed actions before resuming.'
                             )}
                     </p>
                     {result && (
@@ -465,6 +476,21 @@ function explain(reason: string, t: (zh: string, en: string) => string): string 
       )
     case 'WRONG_ORIGIN':
       return t('请核对网站域名。', 'Check the website origin.')
+    case 'RESULT_ALREADY_VISIBLE':
+      return t(
+        '操作前已显示成功标记，本步未执行。请检查条件。',
+        'The marker was already visible. This action was skipped. Check the condition.'
+      )
+    case 'RESULT_UNVERIFIED':
+      return t(
+        '未能确认成功条件。操作可能已生效，请先核对页面，避免重复提交。',
+        'The result could not be verified. Check whether the action succeeded before retrying.'
+      )
+    case 'DIALOG_INTERRUPTED':
+      return t(
+        '网页出现对话框，请先处理并核对已完成的操作。',
+        'Handle the page dialog and check completed actions.'
+      )
     case 'VERIFY_PAGE':
       return t(
         '请先检查操作是否生效，避免重复提交。',

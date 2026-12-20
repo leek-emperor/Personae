@@ -42,12 +42,12 @@ export function recordingPage(
     if (sensitive(el)) return 'MANUAL_STEP'
     if (request.inspect) return 'OK'
     el.scrollIntoView({ block: 'center', behavior: 'instant' })
-    if (request.nativeClick) {
+    if (step.action === 'click') {
       const rect = el.getBoundingClientRect()
       const x = Math.floor(rect.x + rect.width / 2),
         y = Math.floor(rect.y + rect.height / 2)
       if (!el.contains(document.elementFromPoint(x, y))) return 'WAIT'
-      return 'POINT:' + JSON.stringify([x, y])
+      if (request.nativeClick) return 'POINT:' + JSON.stringify([x, y])
     }
     el.focus()
     if (step.action === 'click') el.click()
