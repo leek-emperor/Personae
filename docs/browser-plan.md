@@ -19,12 +19,12 @@
 
 | 读取方式 | 桥接请求 | P50 | P95 | 工具原始结果 Token |
 | --- | ---: | ---: | ---: | ---: |
-| 逐行 get_text | 300 | 312.73 ms | 421.21 ms | 3,900 |
-| act 分两批 | 2 | 14.73 ms | 20.03 ms | 4,208 |
-| SDK 整体读取并汇总 | 1 | 2.44 ms | 3.71 ms | 4,199 |
-| 原生 collect | 1 | 2.25 ms | 4.16 ms | 55，含随机 ID，长度会变化 |
+| 逐行 get_text | 300 | 238.98 ms | 257.21 ms | 3,900 |
+| act 分两批 | 2 | 13.97 ms | 17.44 ms | 4,208 |
+| SDK 整体读取并汇总 | 1 | 2.01 ms | 2.78 ms | 4,199 |
+| 原生 collect | 1 | 1.80 ms | 2.19 ms | 57，含随机 ID，长度会变化 |
 
-**速度。** 本轮原生聚合比逐行读取的 P50 快约 139 倍、P95 快约 101 倍。相对已有批处理，P50 快约 6.5 倍。与 SDK 整体读取相比，P50 略快、P95 略慢。已使用本地汇总的工作流主要获益在于纯 MCP 也能实现相同统计。
+**速度。** 本轮原生聚合比逐行读取的 P50 快约 133 倍、P95 快约 118 倍。相对已有批处理，P50 快约 7.8 倍。与 SDK 整体读取相比，P50 仅快约 0.22 ms。耗时会随负载变化，集成前另一轮实测逐行读取和原生聚合的 P95 分别为 663.26 ms 和 6.95 ms，差距约 95 倍。
 
 **回传。** 同一报表通过精简 MCP 模式实际返回 `{"state":"done","data":{"review":{"complete":true,"scope":"dom","pages":1,"count":125}}}`。按 `o200k_base` 编码为 26 Token，较逐行原文少 99.33%。SDK 仅打印计数与完整性时可降至 9 Token。模型生成、工具定义、请求、会话历史和视觉输入均未计入。这里没有测量真实模型的总账单。
 
@@ -201,7 +201,7 @@ flowchart TD
 3. **按变化唤醒。** [page-world.ts](../src/main/page-world.ts) 在隔离环境中监听目标区域的[节点、文本及属性变化](https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver)，合并同一轮通知，只复查相关条件。[page-context.ts](../src/main/page-context.ts) 处理导航、frame 销毁和对话框。纯样式变化等未触发 DOM 通知的情况保留低频复查。主进程控制总截止时间，避免后台计时器被冻结。
 4. **只返回必要信息。** 成功按 `as` 投影。异常返回停止步骤、动作是否已发出、未满足的条件及少量候选。复用 `snapshot(since)` 获取可交互元素差量，另读目标区域的普通文本。旧快照失效则在当前授权范围内重新取局部状态。日志只留步骤、耗时和错误码，不写入表单值及页面正文。
 
-**核心执行逻辑。** 编译时把同一结果分支上的连续只读投影合并。在一次页面调用中验证条件、业务主键和版本并读取结果，避免校验后列表又切换。动作前先安装监听并记录基线。独立 `wait_for` 保持当前状态满足即可的语义。
+**核心执行逻辑。** 编译时把同一结果分支上的连续只读投影合并。在一次页面调用中验证条件、业务主键和版本并读取结果，避免校验后列表又切换。动作前先安装监听并记录基线。DOM 动作在派发时复查条件，保存首次匹配时的结果与读取值，直到主进程取回。原生按键和鼠标派发与页面检查之间仍有短暂间隔。独立 `wait_for` 保持当前状态满足即可的语义。
 
 ```ts
 for (const op of compile(plan)) {
@@ -209,8 +209,9 @@ for (const op of compile(plan)) {
   const watch = op.expect ? await arm(scope, op.expect, deadline) : null
   try {
     guard()
-    const value = await executeOnce(scope, op, guard, signal)
-    const result = watch ? await watch.confirmAndProject(op.branches, signal) : value
+    const capture = watch && { id: watch.id, reads: op.branches }
+    const value = await executeOnce(scope, op, guard, signal, capture)
+    const result = watch ? await watch.confirm() : value
     guard()
     recordVerified(op, result)
   } finally {
