@@ -97,7 +97,7 @@ function readBridge() {
 
 const guide = {
   start:
-    'list_identities → open_identity → snapshot → click/fill → release_session. Use identity IDs. Optional target is a tab or popup ID. Never use the title to infer identity.',
+    'doctor → list_identities → open_identity if closed → list_tabs → act → release_session. Pin the authorized identity ID and target tabId. Batch known steps. Use load_skill with section "personae" for setup.',
   snapshot:
     'Pass snapshotId with @eN. Use since for a diff. On stale references, re-observe and check the intended target before acting.',
   act: 'Use commands as [{"name":"wait_for","args":{"selector":"main"}},{"name":"get_text","args":{"ref":"main"}}]. Identity and target belong to the outer call. Use page actions only, without nested batches, files, or eval. Legacy strings need raw permission and support snapshot -i, click REF, fill REF VALUE, press KEY, open URL, get url and get text REF. Check state before retrying any failed batch.',
@@ -109,6 +109,7 @@ const guide = {
 
 function loadSkill(section = '') {
   const q = section.trim().toLowerCase()
+  if (q === 'personae') return readFileSync(join(here, 'skills', 'personae', 'SKILL.md'), 'utf8')
   const exact = Object.hasOwn(guide, q) || catalog.some((t) => t.name === q)
   const entries = Object.entries(guide).filter(
     ([name, hint]) =>
@@ -119,7 +120,11 @@ function loadSkill(section = '') {
       (t) => q && ((exact ? t.name === q : t.name.includes(q)) || t.group.toLowerCase() === q)
     )
     .map((t) => ({ name: t.name, ...t.inputSchema }))
-  return { sections: Object.keys(guide), guide: Object.fromEntries(entries), tools }
+  return {
+    sections: [...Object.keys(guide), 'personae'],
+    guide: Object.fromEntries(entries),
+    tools
+  }
 }
 
 // A dedicated loopback connection never sends the discovery token via a proxy.

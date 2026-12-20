@@ -32,7 +32,7 @@ async function handle({ id, method, params }) {
           capabilities: { tools: {} },
           serverInfo: { name: 'personae', version },
           instructions:
-            'Check connectivity with doctor, then list_identities. Use a stable identity ID and optional target. Pair @eN with snapshotId. Release sessions after use.'
+            'Run doctor once, then list_identities. Pin identity and target. Batch known steps with act. Pair @eN with snapshotId. Release sessions. For help use load_skill with section "personae".'
         }
       })
     }

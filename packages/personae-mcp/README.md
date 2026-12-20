@@ -4,7 +4,13 @@ All three clients use one command catalog and one local desktop connection. Inst
 
 ## MCP
 
-Select Codex, Claude Code, Dsh, pi or OpenCode in Connections and click Configure, or configure a stdio client with command `npx` and arguments `["-y", "@leek-emperor/personae-mcp"]`. Each process gets its own session. Start with `list_identities`. Call `load_skill` for usage hints. The desktop mediates agent actions and human approvals.
+Select Codex, Claude Code, Dsh, pi or OpenCode in Connections and click Configure, or configure a stdio client with command `npx` and arguments `["-y", "@leek-emperor/personae-mcp"]`. Each process gets its own session. Run `doctor` once, then `list_identities`. The desktop mediates agent actions and human approvals.
+
+## Portable Agent Skill
+
+Copy the [personae skill directory](skills/personae/SKILL.md) into your agent's skill search path. The desktop also ships it under `Resources/skills/personae/`. A host without skill discovery can call `load_skill` with `{"section":"personae"}` over MCP to read the same Markdown. The CLI returns the Markdown as a JSON string via `personae load_skill --section personae`. Use `list_skills` for recorded browser workflows.
+
+The agent needs local tool access under the same OS account. With a matching package installed, launch `personae-mcp` as a stdio subprocess or use the CLI below. Neither path requires editing client configuration. Keep the same MCP process or CLI session for the whole task.
 
 ## CLI
 
