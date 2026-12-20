@@ -3,6 +3,7 @@ import { writeFile, readFile, mkdir, rename } from 'fs/promises'
 import { join, dirname } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { IdentityHost } from './identity-host'
+import { setBoostEnabled, stopBoost } from './background-speed'
 import { TabWorkspace, webUrl } from './workspace'
 import { identityColor } from '../shared/colors'
 import type { IdentityPreferences, TabState, ToolbarAction, ToolbarStatus } from '../shared/tabs'
@@ -228,6 +229,8 @@ class IdentityManager {
   }
 
   setToolbar(id: string, status: ToolbarStatus | null): void {
+    const host = this.hosts.get(id)
+    if (host && status?.status !== 'running') stopBoost(host.window)
     if (status) this.toolbar.set(id, status)
     else this.toolbar.delete(id)
     this.pushers.get(id)?.()
@@ -297,7 +300,15 @@ class IdentityManager {
           throw new Error('Expected 0–10080 idle minutes')
         patch.idleMinutes = n
       }
+      if (args.backgroundBoost !== undefined) {
+        if (typeof args.backgroundBoost !== 'boolean')
+          throw Error('Expected backgroundBoost boolean')
+        patch.backgroundBoost = args.backgroundBoost
+      }
       Object.assign(identity, patch)
+      const host = this.hosts.get(id)
+      if (host && host.window !== this.dashboard && patch.backgroundBoost !== undefined)
+        setBoostEnabled(host.window, patch.backgroundBoost)
       workspace?.updatePolicy()
       await this.persist()
       this.pushers.get(id)?.()
@@ -373,9 +384,12 @@ class IdentityManager {
 
   private standalone(id: string): BrowserWindow {
     if (!this.createDetached) throw Error('WINDOW_NOT_READY')
-    const win = this.createDetached(id, this.identities.get(id)!.name)
+    const identity = this.identities.get(id)!
+    const win = this.createDetached(id, identity.name)
+    setBoostEnabled(win, identity.backgroundBoost === true)
     win.on('resize', () => this.hosts.get(id)?.layout())
     win.once('closed', () => {
+      setBoostEnabled(win, false)
       // An emptied shell also closes after reattachment. Its tabs have a new owner.
       if (this.hosts.get(id)?.window === win) this.dispose(id)
     })
@@ -410,6 +424,7 @@ class IdentityManager {
     if (!this.dashboard || this.dashboard.isDestroyed()) throw Error('DASHBOARD_CLOSED')
     const previous = host.window
     if (previous !== this.dashboard) {
+      setBoostEnabled(previous, false)
       this.workspaces.get(id)!.moveTo(this.dashboard)
       previous.destroy()
     }

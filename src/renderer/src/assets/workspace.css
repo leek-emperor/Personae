@@ -510,6 +510,10 @@ dialog.ws-settings {
 .ws-settings .ws-fields {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.ws-background-boost .hint {
+  margin: 4px 0 0 24px;
+}
+.ws-settings .ws-fields .ws-background-boost,
 .ws-settings .ws-fields label:nth-child(5) {
   grid-column: 1/-1;
 }
