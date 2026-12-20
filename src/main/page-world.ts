@@ -2,7 +2,11 @@
 // Weak keys give a DOM node a stable number until navigation, even after list reordering.
 export function inPage(name: string, a: Record<string, string>, nonce: string): unknown {
   type Read = { when: string; ref: string; as: string }
-  type Watch = { confirm(reads: Read[]): Promise<unknown>; dispose(): void }
+  type Watch = {
+    start(reads: Read[]): void
+    confirm(reads: Read[]): Promise<unknown>
+    dispose(): void
+  }
   type Entry = { ref: string; role: string; name: string; disabled: boolean; checked?: boolean }
   type Saved = { entry: Entry; node: WeakRef<HTMLElement>; destination: string }
   const w = window as Window & {
@@ -137,6 +141,19 @@ export function inPage(name: string, a: Record<string, string>, nonce: string): 
     }
   }
   if (name === 'watch_dispose') return state.watches.get(a.id)?.dispose()
+  const startWatch = (): void => {
+    if (!a.watch) return
+    const { id, reads } = a.watch as unknown as { id: string; reads: Read[] }
+    const watch = state.watches.get(id)
+    if (!watch) throw Error('DOCUMENT_CHANGED: watch expired')
+    watch.start(reads)
+  }
+  if (name === 'watch_start') return startWatch()
+  if (name === 'prepare_press') {
+    if ((a.frame && !document.hasFocus()) || document.activeElement?.matches('iframe,frame'))
+      throw Error('FRAME_NOT_FOCUSED: click or fill the field before sending a key')
+    return startWatch()
+  }
   if (name === 'watch_confirm') {
     const watch = state.watches.get(a.id)
     if (!watch) throw Error('DOCUMENT_CHANGED: watch expired')
@@ -171,13 +188,13 @@ export function inPage(name: string, a: Record<string, string>, nonce: string): 
     // Arm before the action. Take the condition and all requested reads in one
     // renderer turn so replacement rows cannot slip in between CDP round trips.
     let project: Read[] | undefined
-    let resolve: (value: unknown) => void, reject: (reason: unknown) => void
-    const result = new Promise<unknown>((ok, fail) => {
+    let settled = false
+    let resolve: (value: unknown) => void
+    const result = new Promise<unknown>((ok) => {
       resolve = ok
-      reject = fail
     })
     const probe = (): void => {
-      if (!project) return
+      if (!project || settled) return
       try {
         const key = outcome()
         if (key === undefined) return
@@ -194,31 +211,44 @@ export function inPage(name: string, a: Record<string, string>, nonce: string): 
           data[read.as] = text
         }
         resolve(name === 'watch_wait' ? { matched: true } : { outcome: key, data })
-        dispose()
       } catch (error) {
-        reject(error)
-        dispose()
+        // Confirmation may arrive later. Store errors without an unhandled rejection.
+        resolve(error)
       }
+      settled = true
+      disconnect()
     }
     const observer = new MutationObserver(probe)
     // Changes to stylesheets and history.pushState may not mutate the DOM.
     const fallback = setInterval(probe, 250)
     const expiry = setTimeout(() => dispose(), Number(a.timeoutMs) + 1000)
-    function dispose(): void {
+    function disconnect(): void {
       observer.disconnect()
       clearInterval(fallback)
-      clearTimeout(expiry)
-      window.removeEventListener('pagehide', dispose)
       window.removeEventListener('popstate', probe)
       window.removeEventListener('hashchange', probe)
+    }
+    function dispose(): void {
+      disconnect()
+      window.removeEventListener('pagehide', dispose)
+      clearTimeout(expiry)
       state.watches.delete(a.id)
       resolve(null)
     }
     const watch: Watch = {
-      confirm(reads) {
+      // DOM actions start this watch in the same turn as the mutation. Keep
+      // its first result until the main process claims it, even for a short toast.
+      start(reads) {
+        if (project || outcome() !== undefined) throw Error('EXPECT_ALREADY_MATCHED')
         project = reads
+      },
+      async confirm(reads) {
+        if (!project) project = reads
         probe()
-        return result
+        const value = await result
+        dispose()
+        if (value instanceof Error) throw value
+        return value
       },
       dispose
     }
@@ -286,12 +316,13 @@ export function inPage(name: string, a: Record<string, string>, nonce: string): 
     const hit = document.elementFromPoint(point.x, point.y)
     if (!hit || !el.contains(hit))
       throw Error('ELEMENT_OBSCURED: dismiss the overlay or scroll before clicking')
-  }
-  if (name === 'click' || name === 'download_file') el.click()
-  else if (name === 'fill' || name === 'select') {
+    startWatch()
+    el.click()
+  } else if (name === 'fill' || name === 'select') {
     if (el.matches('input[type=password],input[type=file],[autocomplete=one-time-code]'))
       throw Error('USER_INPUT_REQUIRED')
     el.focus()
+    startWatch()
     const value = name === 'select' ? a.value : a.text
     if (typeof value !== 'string') throw Error('MISSING_VALUE')
     if (el.isContentEditable) el.textContent = value

@@ -202,17 +202,23 @@ export async function runPlan(
         i--
         continue
       }
+      const reads: { when: string; ref: string; as: string }[] = []
+      if (step.expect) {
+        delete receipt.outcome
+        while (steps[i + 1]?.when) {
+          const read = steps[++i]
+          reads.push({ when: read.when!, ref: String(read.args?.ref), as: read.as! })
+        }
+      }
       const watch = step.expect ? await arm(wc, frame, step.expect, check, stop) : undefined
       try {
-        const value = await perform(step.name, args)
+        const value = await perform(
+          step.name,
+          watch ? { ...args, watch: { id: watch.id, reads } } : args
+        )
         check()
         if (watch) {
-          const reads: { when: string; ref: string; as: string }[] = []
-          while (steps[i + 1]?.when) {
-            const read = steps[++i]
-            reads.push({ when: read.when!, ref: String(read.args?.ref), as: read.as! })
-          }
-          const result = await watch.confirm(reads)
+          const result = await watch.confirm()
           check()
           receipt.outcome = result.outcome
           for (const [key, text] of Object.entries(result.data)) project(key, text)
@@ -235,7 +241,12 @@ export async function runPlan(
     const reason = deadline.aborted
       ? 'PLAN_TIMEOUT'
       : (message.match(/^[A-Z][A-Z_0-9]+(?=:|$)/)?.[0] ?? 'PLAN_FAILED')
-    receipt.state = pending ? 'unknown' : reason === 'OUTPUT_LIMIT' ? 'partial' : 'stopped'
+    receipt.state =
+      pending && reason !== 'EXPECT_ALREADY_MATCHED'
+        ? 'unknown'
+        : reason === 'OUTPUT_LIMIT'
+          ? 'partial'
+          : 'stopped'
     receipt.reason = reason
   } finally {
     stop.removeEventListener('abort', cancel)

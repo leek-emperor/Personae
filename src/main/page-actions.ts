@@ -203,13 +203,15 @@ async function operate(
   }
   if (name === 'press') {
     const { text, ...key } = commandKey(String(a.key))
-    if (a.frame) {
-      const ctx = await get()
-      if (!(await ctx.evaluate('document.hasFocus()')))
-        throw Error('FRAME_NOT_FOCUSED: click or fill the field before sending a key')
+    const ctx = a.frame ? await get() : pinned
+    if (ctx) await ctx.run('prepare_press', { frame: a.frame, watch: a.watch })
+    const verify = (): void => {
+      guard()
+      if (ctx && !ctx.current) throw Error('DOCUMENT_CHANGED')
     }
-    guard()
+    verify()
     await wc.debugger.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text })
+    verify()
     await wc.debugger.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyUp' })
     return { ok: true }
   }

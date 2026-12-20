@@ -7,7 +7,10 @@ type Guard = () => void
 type Projection = { when: string; ref: string; as: string }
 type Result = { outcome: string; data: Record<string, string> }
 type Watch = {
-  confirm(reads: Projection[]): Promise<Result>
+  id: string
+  context: PageWorld
+  start(): Promise<void>
+  confirm(reads?: Projection[]): Promise<Result>
   dispose(): Promise<void>
 }
 
@@ -75,6 +78,8 @@ function lifetime(
     if (ctx && !finished) void ctx.run('watch_dispose', { id }).catch(() => {})
     ctx = undefined
   }
+  // A triggering action can still be blocked in CDP when the plan is aborted.
+  void stopped.catch(() => dispose())
   return { id, bind, run, dispose }
 }
 
@@ -126,7 +131,12 @@ export async function arm(
     const ctx = await task.bind(frame)
     await task.run(ctx.run('watch_arm', { expect, id: task.id, timeoutMs }))
     return {
-      async confirm(reads) {
+      id: task.id,
+      context: ctx,
+      async start() {
+        await task.run(ctx.run('watch_start', { watch: { id: task.id, reads: [] } }))
+      },
+      async confirm(reads = []) {
         const result = await task.run(ctx.run('watch_confirm', { id: task.id, reads }))
         if (!result || !ctx.current) throw Error('DOCUMENT_CHANGED')
         return result as Result
