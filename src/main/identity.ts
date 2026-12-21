@@ -261,6 +261,16 @@ class IdentityManager {
     return this.workspaces.get(id)?.recordingPages() ?? []
   }
 
+  hasIdentity(id: string): boolean {
+    return this.identities.has(id)
+  }
+
+  pinTab(id: string, target?: string): ReturnType<TabWorkspace['pin']> {
+    const workspace = this.workspaces.get(id)
+    if (!workspace) throw Error('IDENTITY_NOT_OPEN')
+    return workspace.pin(target)
+  }
+
   page(id: string, target?: string): Electron.WebContents {
     const workspace = this.workspaces.get(id)
     if (!workspace) throw new Error('IDENTITY_NOT_OPEN')

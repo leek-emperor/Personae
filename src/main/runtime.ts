@@ -4,6 +4,7 @@ import { recorderCommand, isRecording } from './recorder'
 import { remoteCommand } from './remote'
 import { planReceipt } from './browser-plan'
 import { queryCommand } from './saved-query'
+import { parallelCommand } from './parallel'
 import { pageCommand } from './page-actions'
 
 type Args = Record<string, unknown>
@@ -40,6 +41,10 @@ export async function dispatch(
   if (!local && (localControls.has(name) || /^(record|remote)_/.test(name)))
     throw Error('LOCAL_ONLY')
   if (name.startsWith('remote_')) return remoteCommand(name, args)
+  if (name === 'parallel' || name === 'parallel_status' || name === 'parallel_cancel') {
+    if (local) throw Error('EXTERNAL_CLIENT_REQUIRED')
+    return parallelCommand(name, args, clientId, clientName, disconnect)
+  }
   const identities = identityManager.mapping().filter((i) => local || isAgentEnabled(i.id))
   if (name === 'list_identities')
     return identities.map(({ id, name, isOpen, url, children, targetId }) => ({

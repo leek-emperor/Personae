@@ -13,6 +13,11 @@ export const planLimits = Object.freeze({
   maxPages: 100,
   timeoutMs: timeoutMs.maximum
 })
+export const parallelLimits = Object.freeze({
+  maxIdentities: 50,
+  maxConcurrency: 8,
+  defaultConcurrency: 4
+})
 export const batchNames = [
   'navigate',
   'snapshot',
@@ -63,25 +68,26 @@ const label = { ...str, pattern: '^[A-Za-z][A-Za-z0-9_]{0,63}$' }
 const keyId = { ...str, pattern: '^[a-zA-Z0-9_-]{1,128}$' }
 const expect = { type: 'object', additionalProperties: object({ selector }) }
 const args = { type: 'object' }
+const step = (names) =>
+  object({ name: { ...str, enum: names }, args, as: label, when: label, expect }, ['name'])
 const commands = {
   type: 'array',
   minItems: 1,
   maxItems: planLimits.maxSteps,
-  items: {
-    anyOf: [
-      object(
-        {
-          name: { ...str, enum: [...batchNames, 'collect'] },
-          args,
-          as: label,
-          when: label,
-          expect
-        },
-        ['name']
-      ),
-      str
-    ]
-  }
+  items: { anyOf: [step([...batchNames, 'collect']), str] }
+}
+const identityIds = {
+  type: 'array',
+  items: keyId,
+  minItems: 1,
+  maxItems: parallelLimits.maxIdentities,
+  uniqueItems: true
+}
+const planOptions = {
+  runId: keyId,
+  timeoutMs,
+  templateId: keyId,
+  params: { type: 'object', additionalProperties: fieldValue }
 }
 
 export const catalog = []
@@ -256,10 +262,7 @@ tool(
     ...page,
     commands,
     mode: { ...str, enum: ['plan'] },
-    runId: keyId,
-    timeoutMs,
-    templateId: keyId,
-    params: { type: 'object', additionalProperties: fieldValue }
+    ...planOptions
   }
 )
 tool(
@@ -267,6 +270,43 @@ tool(
   'plan_receipt',
   'Check a plan before resuming. Do not retry writes blindly.',
   { identity, runId: keyId },
+  ['runId']
+)
+tool(
+  'Workflows',
+  'parallel',
+  'Run one plan on distinct identity IDs. Use commands or a saved templateId from the first identity. Interactions and pagination require runId and targets for every identity. No snapshot references.',
+  {
+    identities: identityIds,
+    targets: {
+      type: 'object',
+      additionalProperties: str,
+      description: 'Identity ID to stable tab ID'
+    },
+    concurrency: {
+      type: 'integer',
+      minimum: 1,
+      maximum: parallelLimits.maxConcurrency,
+      default: parallelLimits.defaultConcurrency
+    },
+    onError: { ...str, enum: ['continue', 'stop'], default: 'continue' },
+    commands: { ...commands, items: step(planNames) },
+    ...planOptions
+  },
+  ['identities']
+)
+tool(
+  'Workflows',
+  'parallel_status',
+  'Check progress and per-identity receipts from the original client. No page data.',
+  { runId: keyId },
+  ['runId']
+)
+tool(
+  'Workflows',
+  'parallel_cancel',
+  'Cancel this run or selected identities. Already dispatched actions cannot be undone.',
+  { runId: keyId, identities: identityIds },
   ['runId']
 )
 tool(
@@ -315,7 +355,8 @@ function validate(value, schema, path) {
   if (schema.type === 'array') {
     if (!Array.isArray(value) || value.length < (schema.minItems ?? 0))
       bad('expected a nonempty array')
-    if (value.length > schema.maxItems) bad('exceeds ' + schema.maxItems + ' steps')
+    if (value.length > schema.maxItems) bad('exceeds ' + schema.maxItems + ' items')
+    if (schema.uniqueItems && new Set(value).size !== value.length) bad('requires unique items')
     return value.forEach((v, i) => validate(v, schema.items, path + '[' + i + ']'))
   }
   if (schema.type === 'object') {
@@ -385,14 +426,41 @@ function validateCollect(input, saving) {
   }
 }
 
+function validateParallel(input) {
+  const { identities, targets = {}, commands } = input
+  for (const [id, target] of Object.entries(targets)) {
+    requireArg(identities.includes(id), 'target for unlisted identity')
+    requireArg(
+      target && target === target.trim() && !/^\d+$/.test(target),
+      'expected a stable target ID'
+    )
+  }
+  if (
+    commands?.some(
+      ({ name, args }) =>
+        triggerNames.includes(name) || name === 'hover' || name === 'scroll' || args?.pages
+    )
+  ) {
+    requireArg(input.runId, 'parallel writes and pagination require runId')
+    requireArg(
+      identities.every((id) => Object.hasOwn(targets, id)),
+      'provide targets for every identity'
+    )
+  }
+  // A shared plan has one command list. The desktop resolves each exact ID
+  // and pins the corresponding tab before starting any worker.
+  validateSteps({ ...input, mode: 'plan', identity: identities[0] }, false)
+}
+
 // Preflight the entire plan, including inactive branches, before any action.
 function validateSteps(input, saving) {
   const plan = saving || input.mode === 'plan'
   if (plan) {
-    requireArg(
-      input.target && !/^\d+$/.test(input.target.trim()),
-      'plan requires a stable target ID'
-    )
+    if (!input.identities)
+      requireArg(
+        input.target && !/^\d+$/.test(input.target.trim()),
+        'plan requires a stable target ID'
+      )
     if (input.templateId) {
       requireArg(!input.commands && !input.frame, 'templateId excludes commands and frame')
       for (const key of Object.keys(input.params ?? {})) checkLabel(key)
@@ -427,6 +495,11 @@ function validateSteps(input, saving) {
           planNames.includes(name) && !Object.hasOwn(inner, 'frame'),
           'invalid plan command or frame override'
         )
+        if (input.identities)
+          requireArg(
+            !Object.hasOwn(inner, 'snapshotId') && !isRef(String(inner.ref).trim()),
+            'parallel does not support snapshot references'
+          )
         if (queryNames.includes(name)) {
           checkLabel(as)
           requireArg(!outputs.has(as), 'duplicate output')
@@ -498,5 +571,6 @@ export function validateArgs(name, args) {
     throw Error('INVALID_ARGUMENT: wait_for requires selector, text or url')
   if (name === 'watch_page')
     requireArg(!/^\d+$/.test(args.target.trim()), 'watch_page requires a stable target ID')
+  if (name === 'parallel') validateParallel(args)
   if (name === 'act' || name === 'save_query') validateSteps(args, name === 'save_query')
 }

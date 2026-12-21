@@ -112,12 +112,14 @@ function tsType(schema) {
 const fields = catalog
   .map(({ name, inputSchema }) => {
     if (name === 'act') return '  act: Batch | Plan'
+    if (name === 'parallel') return '  parallel: Parallel'
     if (name === 'save_query')
       return '  save_query: { identity: string, target: string, commands: QueryStep[] }'
     return '  ' + name + ': ' + tsType(inputSchema)
   })
   .join('\n')
 const names = (list) => list.map((name) => "'" + name + "'").join(' | ')
+const parallel = catalog.find((tool) => tool.name === 'parallel').inputSchema
 const interactions = planNames.filter((name) => !queryNames.includes(name))
 writeFileSync(
   join(packageDir, 'client.d.mts'),
@@ -146,10 +148,26 @@ export type Plan = { identity: string, target: string, mode: 'plan', runId?: str
   | { commands: PlanStep[], frame?: string, templateId?: never, params?: never }
   | { templateId: string, params?: Record<string, string>, commands?: never, frame?: never }
 )
+type ParallelOptions = ${tsType({ ...parallel, properties: Object.fromEntries(Object.entries(parallel.properties).filter(([key]) => !['commands', 'params', 'templateId'].includes(key))) })}
+type ParallelStep = PlanStep & { args?: { snapshotId?: never } }
+type ParallelRead = Exclude<ParallelStep, { name: ${names(triggerNames)} | 'hover' | 'scroll' | 'collect' }> | Extract<QueryStep, { name: 'collect' }>
+export type Parallel = ParallelOptions & (
+  | { commands: ParallelRead[], templateId?: never, params?: never }
+  | { commands: ParallelStep[], runId: string, targets: Record<string, string>, templateId?: never, params?: never }
+  | { templateId: string, params?: Record<string, string>, commands?: never }
+)
 export type Batch = { identity: string, target?: string, frame?: string, mode?: never,
   commands: Array<{ name: ${names(batchNames)}, args?: Record<string, unknown> } | string> }
 export type PlanReceipt = { runId: string, state: 'done' | 'stopped' | 'unknown' | 'partial' | 'running', outcome?: string, step: number, reason?: string, unverified?: number[] }
 export type PlanResult = PlanReceipt & { data: Record<string, unknown>, replayed?: boolean }
+export type ParallelItem = Partial<Omit<PlanReceipt, 'state'>> & {
+  identity: string, target?: string, data?: Record<string, unknown>,
+  state: PlanReceipt['state'] | 'queued' | 'cancelled' | 'skipped'
+}
+export type ParallelResult = {
+  runId: string, state: 'running' | 'done' | 'partial' | 'cancelled' | 'stopped',
+  results: ParallelItem[], completed: number, total: number, replayed?: boolean
+}
 export type SavedQuery = { templateId: string, origin: string, params: string[] }
 export type ToolName = keyof Commands
 export type PageUpdate = {cursor:string,changed:boolean,visual:boolean,fields?:string[],truncated?:boolean,base64?:string,mimeType?:string,width?:number,height?:number}
@@ -162,6 +180,9 @@ export interface KnownOutputs {
   get_text: string
   act: BatchResult | PlanResult
   plan_receipt: PlanReceipt
+  parallel: ParallelResult
+  parallel_status: ParallelResult
+  parallel_cancel: ParallelResult
   save_query: SavedQuery
   list_queries: SavedQuery[]
 }

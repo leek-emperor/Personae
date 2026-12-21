@@ -63,6 +63,7 @@ Use one client per independent task. Calls return the desktop's JSON result. The
 | --- | --- |
 | Pick an account | `list_identities` → `open_identity` → `check_account` |
 | Read another tab | `list_tabs` → `snapshot` with `target` |
+| Run one plan across identities | `parallel` → `parallel_status` or `parallel_cancel` |
 | Avoid stale actions | Supply `snapshotId` with an `@eN` ref. Request a diff with `since`. |
 | Hand off sign-in | `request_takeover` → wait for the person → `get_session_status` |
 | Replay a recording | `list_skills` → `get_skill` → `run_skill` with local confirmation |
@@ -93,6 +94,26 @@ const result = await client.withSession('work', async ({ call, batch }) => {
 Await all calls inside the callback. Pass `{ waitMs: 5000, signal: controller.signal }` as the third argument to `withSession` to cancel queuing and in-flight requests. Cancellation cannot undo actions already sent to the page. The client attempts release even on failure. A failed batch can leave earlier page changes in place. Inspect the page before retrying.
 
 Each `withSession` uses its own owner. Save the callback's `receipt` function before sending a plan. After cancellation or release, `await receipt(runId)` can still check its status without opening a new session. Other scoped calls end with the callback.
+
+## Run one plan across identities
+
+Check `doctor.capabilities.parallel === 1`. Choose 1–50 distinct, authorized, open identity IDs. Replace the example IDs with values from `list_identities` and `list_tabs`. Pass the same JSON to MCP `parallel`, SDK `client.call('parallel', input)`, or the CLI.
+
+```sh
+personae parallel --session report --stdin <<'JSON'
+{
+  "runId": "daily-1",
+  "identities": ["work", "team"],
+  "targets": {"work": "tab-12", "team": "tab-24"},
+  "concurrency": 2,
+  "commands": [{"name": "get_text", "args": {"ref": "h1"}, "as": "title"}]
+}
+JSON
+```
+
+- **Scope.** Use plan steps with CSS selectors. Snapshot refs belong to one page. Only omit a target for a read on an identity with a single ordinary tab. Interactions (including hover and scroll) and pagination require explicit targets for every identity and a fresh `runId`. To reuse a saved query, replace `commands` with `templateId` and optional `params`. The first identity supplies the definition. Each target must match its saved origin.
+- **Scheduling.** Concurrency defaults to 4 and accepts 1–8. `timeoutMs` applies per identity. Failures are isolated by default. With `onError: "stop"`, active tasks finish and queued work is skipped after a failure. The desktop releases temporary leases. Release any leases you already held separately.
+- **Progress.** Supply a fresh `runId` up front. From another shell run `personae parallel status --session report --run-id daily-1` or `personae parallel cancel --session report --run-id daily-1`. In MCP or SDK call `parallel_status` or `parallel_cancel` with `{"runId":"daily-1"}` on the same client. To stop specific identities, add `--identities '["team"]'` or include `"identities":["team"]` in the cancellation request. In-flight actions can take time to settle. Poll until the run leaves `running`. The desktop keeps metadata for explicit run IDs for 15 minutes after completion, or until it exits. These calls and duplicate submissions return metadata only. Keep the original response and check each entry in `results` for `state`, `data` and `unverified`. Verify interrupted writes on the page before retrying.
 
 ## Browser plans
 
@@ -129,7 +150,7 @@ await client.withSession('work', async ({ watch }) => {
 })
 ```
 
-For MCP hosts that refresh their tool list after notifications, set `PERSONAE_MCP_PROFILE=compact` on the stdio process. It starts with nine tools. Use `load_skill` with a tool's name as the section to reveal it. Successful single-page counts without an explicit run ID return only state and named data. Other hosts can keep the default full catalog.
+For MCP hosts that refresh their tool list after notifications, set `PERSONAE_MCP_PROFILE=compact` on the stdio process. It starts with nine tools. Use `load_skill` with a tool's name as the section to reveal it. Section `parallel` reveals execution, progress and cancellation together. Successful single-page counts without an explicit run ID return only state and named data. Other hosts can keep the default full catalog.
 
 ### Desktop setup
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Session } from '../shared/sessions'
 
 interface Lease extends Session {
@@ -71,6 +72,23 @@ export class Leases {
     this.active.set(id, lease)
     this.publish(id, this.state(id))
     return lease
+  }
+
+  // A short-lived job can borrow its caller's existing lease. Otherwise use
+  // a distinct owner so cleanup cannot interrupt a concurrent caller or watch.
+  scope(id: string, client: string): { owner: string; finish(): void } | undefined {
+    this.expire()
+    if (this.active.get(id)?.owner === client) return
+    const owner = 'parallel:' + randomUUID()
+    return {
+      owner,
+      finish: () => {
+        const lease = this.active.get(id)
+        if (lease?.owner !== owner) return
+        if (lease.status === 'running') this.release(id, owner)
+        else lease.owner = 'local' // Preserve the pause barrier until the user resumes.
+      }
+    }
   }
 
   acquire(

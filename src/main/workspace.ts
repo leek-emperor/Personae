@@ -12,6 +12,7 @@ type Tab = {
   tabId: string
   view: WebContentsView
   targetId: string | null
+  documentVersion: number
   lastUsed: number
   suspended: boolean
   failure?: { url: string; code: string }
@@ -227,6 +228,27 @@ export class TabWorkspace {
     if (!tab || tab.view.webContents.isDestroyed()) throw new Error('TAB_NOT_FOUND')
     return tab
   }
+  // Capture the document without thawing a queued tab. URLs alone cannot
+  // distinguish a reload from the original page.
+  pin(target?: string): { target: string; check: (beforeStart?: boolean) => void } {
+    if (!target && this.tabs.size !== 1) throw Error('TARGET_REQUIRED')
+    const tab = target ? this.tabs.get(target) : this.active
+    if (!tab) throw Error('TARGET_NOT_FOUND')
+    const wc = tab.view.webContents
+    if (wc.isDestroyed()) throw Error('TARGET_CLOSED')
+    if (wc.isLoadingMainFrame()) throw Error('PAGE_LOADING')
+    const version = tab.documentVersion
+    const url = wc.getURL()
+    return {
+      target: tab.tabId,
+      check: (beforeStart = false) => {
+        if (wc.isDestroyed() || this.tabs.get(tab.tabId) !== tab) throw Error('TARGET_CLOSED')
+        if (tab.documentVersion !== version || (beforeStart && wc.getURL() !== url))
+          throw Error('DOCUMENT_CHANGED')
+      }
+    }
+  }
+
   page(target?: string): WebContents {
     const tab = target === undefined ? this.active : this.match(target)
     if (tab && !tab.view.webContents.isDestroyed()) {
@@ -261,6 +283,7 @@ export class TabWorkspace {
       tabId: 'tab-' + wc.id,
       view,
       targetId: null,
+      documentVersion: 0,
       lastUsed: Date.now(),
       suspended: false
     }
@@ -279,7 +302,10 @@ export class TabWorkspace {
     })
     this.bindShortcuts(wc)
     wc.on('did-start-navigation', (details) => {
-      if (details.isMainFrame && !details.isSameDocument) tab.failure = undefined
+      if (details.isMainFrame && !details.isSameDocument) {
+        tab.documentVersion++
+        tab.failure = undefined
+      }
     })
     wc.on('did-fail-load', (_e, code, description, url, main) => {
       if (!main || code === -3 || !/^https?:/i.test(url)) return

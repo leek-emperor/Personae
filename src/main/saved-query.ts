@@ -73,11 +73,12 @@ export function queryCommand(name: string, args: Args): unknown {
 }
 
 // Saved commands are immutable. Parameters are literal comparison values, never selectors.
-export function expandQuery(wc: WebContents, args: Args): Args {
-  const { templateId, params = {}, ...scope } = args
-  const query = read(String(args.identity), String(templateId))
-  if (origin(wc) !== query.origin) throw Error('QUERY_ORIGIN_CHANGED')
-  const inputs = params as Record<string, string>
+export function prepareQuery(
+  id: string,
+  templateId: string,
+  inputs: Record<string, string> = {}
+): Query {
+  const query = read(id, templateId)
   const used = new Set<string>()
   for (const step of query.commands) {
     const where = step.args?.where
@@ -89,6 +90,17 @@ export function expandQuery(wc: WebContents, args: Args): Args {
     where.equals = inputs[key]
   }
   if (used.size !== Object.keys(inputs).length) throw Error('UNUSED_QUERY_PARAMETER')
+  return query
+}
+
+export function expandQuery(wc: WebContents, args: Args): Args {
+  const { templateId, params, ...scope } = args
+  const query = prepareQuery(
+    String(args.identity),
+    String(templateId),
+    params as Record<string, string>
+  )
+  if (origin(wc) !== query.origin) throw Error('QUERY_ORIGIN_CHANGED')
   const plan = { ...scope, commands: query.commands }
   validateArgs('act', plan)
   return plan

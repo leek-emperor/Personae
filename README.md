@@ -21,7 +21,7 @@ node scripts/mcp-server.mjs
 
 ## How it works
 
-- Each identity owns a persistent partition, tabs and popups. Use target for background work. Agents on separate identities can run in parallel. One client controls an identity until release or idle expiry (60 seconds by default). Pausing cannot undo dispatched actions.
+- Each identity owns a persistent partition, tabs and popups. Use target for background work. Use [`parallel`](packages/personae-mcp/README.md#run-one-plan-across-identities) to run one plan across open identities, inspect progress and cancel individual tasks. One client controls an identity until release or idle expiry (60 seconds by default). Pausing cannot undo dispatched actions.
 - Choose Skills → Start recording. Demonstrate clicks and form entry in one tab, stop, name the parameters and save. Review each replay before confirming. Use Markdown export to share. Recordings exclude popups, iframe content and drag gestures. Review selectors and URL paths before sharing.
 - The remote controller needs a private WSS relay.
 - Pair ref with snapshotId. Re-observe on stale references. Prefer structured steps for act. The desktop dispatches actions directly to an identity-owned WebContents.

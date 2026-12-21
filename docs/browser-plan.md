@@ -80,7 +80,7 @@ NODE_PATH="$deps/node_modules" PERSONAE_BENCH=1 PERSONAE_COUNT_TOKENS=1 node scr
 
 首次连通时执行 `doctor`，选择已授权的身份，必要时打开，调用 `list_tabs` 固定 `tabId`。用只读 `act` 取得预期页面 URL 并释放租约。相同任务复用 MCP 进程或 CLI 会话。已用本地 Electron 和模拟外部宿主走通 MCP、CLI 两条路径。Codex、Claude Code、Dsh、pi 和 OpenCode 尚未分别完成实机验证。
 
-**按需加载。** 默认 43 个工具的压缩 JSON 定义为 3,779 Token。对支持工具列表变化通知的宿主，启动 stdio 时设置 `PERSONAE_MCP_PROFILE=compact`，首次只展示 9 个工具，共 848 Token。调用 `load_skill` 时将具体工具名作为 `section` 即可展开。完整 Skill 为 627 Token。是否全部计入模型上下文取决于宿主实现。旧端没有 `doctor.capabilities.plan` 时不要提交计划。
+**按需加载。** 默认 46 个工具的压缩 JSON 定义为 4,391 Token。对支持工具列表变化通知的宿主，启动 stdio 时设置 `PERSONAE_MCP_PROFILE=compact`，首次只展示 9 个工具，共 848 Token。用 `load_skill` 按工具名展开。`section: "parallel"` 会一起加载执行、进度和取消三个工具。完整 Skill 为 726 Token。是否全部计入模型上下文取决于宿主实现。旧端没有 `doctor.capabilities.plan` 时不要提交计划。
 
 **今天就能用。** 已打开身份后，把下面的 JSON 交给 MCP 的 `act`，或通过 `personae batch --stdin` 传入。示例假设当前在第一页，身份、标签 ID 和选择器按实际页面替换。已通过 CLI 的 `--dry-run` 参数校验。
 
@@ -97,6 +97,37 @@ NODE_PATH="$deps/node_modules" PERSONAE_BENCH=1 PERSONAE_COUNT_TOKENS=1 node scr
 ```
 
 只等 `#results` 很容易读到第一页。这里把第二页和加载完成都写进条件。已有 `act` 支持单页最多 200 步，同一 frame 连续读取可合并，每组最多 32 条。
+
+### 多身份并行
+
+`doctor.capabilities.parallel === 1` 时，向 MCP 的 `parallel` 或 SDK 的 `client.call('parallel', input)` 传入相同的 JSON。下面的 CLI 示例只读取两个已打开身份的标题。请替换身份 ID、标签 ID 和任务 ID。
+
+```sh
+personae parallel --session report --stdin <<'JSON'
+{
+  "runId": "report-1",
+  "identities": ["work", "team"],
+  "targets": {"work": "tab-12", "team": "tab-24"},
+  "concurrency": 2,
+  "commands": [{"name": "get_text", "args": {"ref": "h1"}, "as": "title"}]
+}
+JSON
+```
+
+- 每批 1–50 个不同身份，并发数 1–8，默认 4。结果按输入顺序返回。每个身份单独计时，复用已有会话，执行结束只释放本批临时取得的会话。
+- 纯读取且身份只有一个普通标签页时可省略目标。点击、填表、按键、悬停、滚动及翻页必须为所有身份指定标签和本次唯一的 `runId`。排队期间页面重载也会停止该身份的执行。不要跨身份使用快照引用。
+- 复用查询时用 `templateId` 和可选 `params` 替换 `commands`。从首个身份加载只读定义，每个目标页必须与保存时同源。模板 ID 取自 `save_query`，不能用录制名称代替。
+- 默认逐个报告失败。`onError: "stop"` 在发现失败后停止派发，已开始的任务继续。查看各项 `state`、`reason` 和 `unverified`，不能仅凭整批完成判断提交成功。
+- 用相同客户端和显式 `runId` 调用 `parallel_status` 或 `parallel_cancel`。取消时附带 `identities` 可只停止指定身份。已发出的操作不可撤销。原始请求断开时停止后续步骤。任务结束后回执保留 15 分钟，桌面重启即失效。状态查询与重复请求只返回元数据，请保留首次响应中的 `data`。
+
+在另一个终端使用相同的 `--session` 查看进度或取消指定身份。
+
+```sh
+personae parallel status --session report --run-id report-1
+personae parallel cancel --session report --run-id report-1 --identities '["team"]'
+```
+
+### 本地循环
 
 **需要循环时，直接用现有 SDK。** 下例让外部 Agent 写一次 Node.js 脚本，从第一页出发，汇总第 2 至 5 页的标题。假设页面结构已知，每行一个标题。每页仍有一次本地桥接请求，模型只需读取最终计数。在本地模拟页上已跑通，4 页共 8 行，去重后 5 条。
 

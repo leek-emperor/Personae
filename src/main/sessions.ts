@@ -222,7 +222,8 @@ export async function withSession(
   clientId: string,
   clientName: string,
   execute: Execute,
-  disconnect?: AbortSignal
+  disconnect?: AbortSignal,
+  temporary = false
 ): Promise<unknown> {
   const id = args.identity as string
   const local = clientId === 'local'
@@ -232,6 +233,7 @@ export async function withSession(
       .slice(0, 48) || 'Agent'
   const started = Date.now()
   let ok = false
+  let scope: ReturnType<Leases['scope']>
   try {
     if (name === 'list_sessions')
       return leases.list().filter((s) => local || isAgentEnabled(s.identity))
@@ -253,7 +255,8 @@ export async function withSession(
     const acquire = name === 'acquire_session'
     const ttl = acquire && args.ttlMs !== undefined ? bounded(args.ttlMs, 10000, 300000) : undefined
     const wait = acquire && args.waitMs !== undefined ? bounded(args.waitMs, 0, 60000) : 0
-    const lease = await leases.acquire(id, clientId, client, ttl, wait, disconnect)
+    if (temporary) scope = leases.scope(id, clientId)
+    const lease = await leases.acquire(id, scope?.owner ?? clientId, client, ttl, wait, disconnect)
     authorize(name, args, policy(id))
     leases.assertCurrent(lease)
     if (acquire) {
@@ -280,6 +283,7 @@ export async function withSession(
     ok = succeeded(result)
     return result
   } finally {
+    scope?.finish()
     // In-memory metadata only. Never retain inputs, URLs, screenshots, output,
     // takeover reasons, thrown messages or session credentials.
     if (

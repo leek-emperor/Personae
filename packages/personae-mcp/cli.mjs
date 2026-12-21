@@ -9,6 +9,8 @@ const aliases = {
   open: 'open_identity',
   batch: 'act',
   'plan receipt': 'plan_receipt',
+  'parallel status': 'parallel_status',
+  'parallel cancel': 'parallel_cancel',
   'query list': 'list_queries',
   'query save': 'save_query',
   'query delete': 'delete_query',
@@ -31,6 +33,9 @@ function kebab(value) {
 }
 
 const examples = {
+  parallel: `personae parallel --session report --run-id daily-1 --dry-run --identities '["work","team"]' --commands '[{"name":"get_text","args":{"ref":"h1"},"as":"title"}]'`,
+  parallel_status: 'personae parallel status --session report --run-id daily-1',
+  parallel_cancel: `personae parallel cancel --session report --run-id daily-1 --identities '["team"]'`,
   act: `personae batch --identity work --dry-run --args '{"commands":[{"name":"wait_for","args":{"selector":"main"}},{"name":"get_text","args":{"ref":"main"}}]}'`,
   save_query: `personae query save --identity work --target tab-12 --dry-run --commands '[{"name":"get_text","args":{"ref":"h1"},"as":"title"}]'`,
   click: 'personae click --identity work --text "View report"',
@@ -61,6 +66,12 @@ function help(tool) {
         ? [
             `personae act --mode plan --identity work --target tab-12 --dry-run --commands '[{"name":"get_url","as":"url"}]'`,
             'Use personae schema collect for aggregate step arguments.'
+          ]
+        : []),
+      ...(tool.name === 'parallel'
+        ? [
+            'Use open identity IDs. Supply --targets as a JSON map of identity IDs to tab IDs.',
+            'Use the same --session and --run-id for parallel status or parallel cancel.'
           ]
         : []),
       ...(examples[tool.name] ? ['', examples[tool.name]] : [])
@@ -102,7 +113,8 @@ async function main(argv) {
   if (argv.length === 1 || (argv.length === 2 && ['--help', '-h'].includes(argv[1]))) {
     const group = argv[0]
     const matches = Object.keys(aliases).filter((key) => key.startsWith(group + ' '))
-    if (matches.length)
+    // parallel is both an executable command and a group with status/cancel.
+    if (matches.length && !catalog.some((item) => item.name === group))
       return console.log(
         matches
           .map((key) => 'personae ' + key + '   ' + lookup(aliases[key]).description)
@@ -163,7 +175,10 @@ async function main(argv) {
         valid: true,
         tool: tool.name,
         steps: args.commands?.length,
-        ...(args.templateId && tool.name === 'act' ? { templateResolved: false } : {}),
+        ...(tool.name === 'parallel' ? { identities: args.identities.length } : {}),
+        ...(args.templateId && ['act', 'parallel'].includes(tool.name)
+          ? { templateResolved: false }
+          : {}),
         executed: false
       })
     )

@@ -6,7 +6,14 @@ import { readFileSync, existsSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
-import { catalog, validateArgs, collectArgs, planNames } from './catalog.mjs'
+import {
+  catalog,
+  validateArgs,
+  collectArgs,
+  planNames,
+  planLimits,
+  parallelLimits
+} from './catalog.mjs'
 export { catalog }
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -96,6 +103,8 @@ function readBridge() {
 }
 
 const guide = {
+  parallel:
+    'Check doctor.capabilities.parallel=1. Try {"identities":["work","team"],"runId":"daily-1","commands":[{"name":"get_text","args":{"ref":"h1"},"as":"title"}]}. Use open IDs. Supply targets by ID for multiple tabs, interactions or pagination. Use a fresh runId. No snapshot refs. A templateId loads a saved query from identities[0] for same-origin pages. Check each result. Use parallel_status or parallel_cancel with the same client and runId. Optionally pass identities to cancel only a subset.',
   plan: 'Check doctor.capabilities.plan first. Call act with mode "plan", identity ID, target tabId, unique runId and commands. Reads need as. Attach expect:{ok:{selector:"#ready"}} to a trigger and immediately follow with {name:"get_text",when:"ok",args:{ref:"#status"},as:"status"}. Require a fresh, unique match. Inspect state and unverified steps. Use plan_receipt after interruption. Never replay uncertain writes.',
   collect:
     'In plan mode use {name:"collect",as:"review",args:{rows:"tr[data-id]",key:"data-id",where:{field:"data-state",equals:"review"},reduce:"countDistinct"}}. Counts visible DOM rows by unique key. For pages:{next,cursor,end,max}, supply version and total selectors (stable dataset version and unfiltered distinct count). Numeric cursors start at 1. Partial results are not totals.',
@@ -120,6 +129,13 @@ function loadSkill(section = '') {
   if (q === 'personae') return readFileSync(join(here, 'skills', 'personae', 'SKILL.md'), 'utf8')
   if (q === 'collect') return { guide: guide.collect, args: collectArgs }
   if (q === 'plan') return { guide: guide.plan, commands: planNames }
+  if (q === 'parallel') {
+    // Reveal the full group together so a caller can cancel an active request.
+    const tools = catalog
+      .filter((t) => t.name === 'parallel' || t.name.startsWith('parallel_'))
+      .map((t) => ({ name: t.name, ...t.inputSchema }))
+    return { guide: guide.parallel, tools }
+  }
   const exact = Object.hasOwn(guide, q) || catalog.some((t) => t.name === q)
   const entries = Object.entries(guide).filter(
     ([name, hint]) =>
@@ -273,6 +289,15 @@ async function scoped(clientName, identity, work, options = {}) {
   return result
 }
 
+// A parallel request can outlive a single plan while later identities wait for a slot.
+function requestTimeout(name, args) {
+  if (name === 'doctor') return 4000
+  if (name !== 'parallel') return 120000
+  const slots = args.concurrency ?? parallelLimits.defaultConcurrency
+  const waves = Math.ceil(args.identities.length / slots)
+  return Math.max(120000, waves * (args.timeoutMs ?? planLimits.timeoutMs) + 30000)
+}
+
 /** Use one client per independent task. Calls never retry failed mutations. */
 export function createClient({ clientId = randomUUID(), clientName = 'Personae SDK' } = {}) {
   if (typeof clientId !== 'string' || !clientId.trim() || clientId.length > 160)
@@ -284,7 +309,7 @@ export function createClient({ clientId = randomUUID(), clientName = 'Personae S
       try {
         validateArgs(name, args)
         if (name === 'load_skill') return loadSkill(args.section)
-        const limit = AbortSignal.timeout(name === 'doctor' ? 4000 : 120000)
+        const limit = AbortSignal.timeout(requestTimeout(name, args))
         const signal = options.signal ? AbortSignal.any([limit, options.signal]) : limit
         if (name === 'doctor') return await doctor(signal)
         return await bridgeRequest(JSON.stringify({ name, args, clientId, clientName }), signal)

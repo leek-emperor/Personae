@@ -1,4 +1,9 @@
-import { validateArgs, planLimits, catalog } from '../../packages/personae-mcp/catalog.mjs'
+import {
+  validateArgs,
+  planLimits,
+  parallelLimits,
+  catalog
+} from '../../packages/personae-mcp/catalog.mjs'
 import { app } from 'electron'
 import http from 'http'
 import { join } from 'path'
@@ -94,6 +99,8 @@ export async function startAgentBridge(): Promise<number> {
           capabilities: {
             commands: catalog.map((t) => t.name),
             plan: 1,
+            parallel: 1,
+            parallelLimits,
             collect: 1,
             queries: 1,
             watchPage: 1,

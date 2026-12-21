@@ -11,8 +11,19 @@ import { createClient } from '../packages/personae-mcp/client.mjs'
 import electron from 'electron'
 const benchmark = process.env.PERSONAE_BENCH === '1' ? await import('./bench-browser.mjs') : null
 const home = mkdtempSync(join(tmpdir(), 'personae-check-'))
+const arrivals = []
 const site = createServer((req, res) => {
   res.setHeader('content-type', 'text/html')
+  // Neither plan can finish until both identities have clicked.
+  if (req.url.startsWith('/gate/')) {
+    arrivals.push({ id: req.url.at(-1), res })
+    if (arrivals.length === 2) for (const hit of arrivals) hit.res.end(hit.id)
+    return
+  }
+  if (req.url.startsWith('/parallel/'))
+    return res.end(`<button id="submit" onclick="fetch('/gate/'+location.pathname.at(-1))
+      .then(r=>r.text()).then(id=>{statusLine.textContent=id;statusLine.hidden=false})">Run</button>
+      <div id="statusLine" hidden></div>`)
   if (req.url === '/plan')
     return res.end(`<button id="submit" onclick="count.textContent++ ;setTimeout(()=>statusLine.hidden=false,25)">Run</button>
     <div id="statusLine" hidden>Done</div><div id="count">0</div>`)
@@ -132,6 +143,29 @@ try {
   const stopped = await call('act', { ...plan, runId: 'again' })
   assert.equal(stopped.reason, 'EXPECT_ALREADY_MATCHED')
   assert.equal(await call('get_text', { target, ref: '#count' }), '1')
+  const b = (await other.call('list_tabs', { identity: 'b' })).find((tab) => tab.active).tabId
+  await call('navigate', { target, url: homeUrl + 'parallel/a' })
+  await other.call('navigate', { identity: 'b', target: b, url: homeUrl + 'parallel/b' })
+  await other.call('release_session', { identity: 'b' })
+  const job = {
+    identities: ['a', 'b'],
+    targets: { a: target, b },
+    runId: 'parallel-check',
+    concurrency: 2,
+    timeoutMs: 4000,
+    commands: plan.commands
+  }
+  const group = await agent.call('parallel', job)
+  assert.equal(group.state, 'done', JSON.stringify(group))
+  assert.deepEqual(
+    group.results.map((row) => row.data.status),
+    job.identities
+  )
+  const replay = await agent.call('parallel', job)
+  assert.ok(replay.replayed && replay.results.every((row) => !('data' in row)))
+  assert.equal(arrivals.length, 2)
+  assert.ok(await call('get_session_status'))
+  assert.equal(await other.call('get_session_status', { identity: 'b' }), null)
   let payloads
   if (benchmark) {
     await call('navigate', { target, url: homeUrl + 'report' })
