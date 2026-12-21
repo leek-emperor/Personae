@@ -1,5 +1,9 @@
 # Personae 0.4
 
+**[Download Latest](https://github.com/leek-emperor/Personae/releases/latest)** · [macOS Apple Silicon (.dmg)](https://github.com/leek-emperor/Personae/releases/latest/download/Personae-mac-arm64.dmg) · [Windows x64 (.exe)](https://github.com/leek-emperor/Personae/releases/latest/download/Personae-windows-x64-setup.exe)
+
+macOS builds are ad-hoc signed and not notarized. Windows builds are unsigned.
+
 [中文](README.zh-CN.md) · [Client guide](packages/personae-mcp/README.md) · [Agent Skill](packages/personae-mcp/skills/personae/SKILL.md) · [Private relay](scripts/remote/README.md) · [0.3 verification notes](docs/v0.3.md)
 
 Identities open inside the workspace. Switch identities in the title bar, use Detach to move a live browser to its own window and Dock to bring it back. Tabs and form state stay intact. Record actions across tabs and return to Recorder to review them.
@@ -65,27 +69,11 @@ Rendering goes through **Electron's bundled Chromium**, so rsvg-convert / Inksca
 
 ## Releasing
 
-Both workflows are **manual only** (`workflow_dispatch`) and never run on push or tag.
+Run [Build & Release](https://github.com/leek-emperor/Personae/actions/workflows/release.yml) on the intended branch. By default, both installers must be ready before the stable release becomes Latest. Single-platform and build-only runs upload artifacts to Actions. Drafts and prereleases leave Latest unchanged. Use a new version for each release.
 
-Go to **Actions** on GitHub, pick a workflow, then **Run workflow**:
+Alternatively, push a commit starting with `release: ` on a `release/vX.Y.Z` branch matching the package version. Other branches and tags do not trigger packaging.
 
-| Workflow            | Purpose                                 | Inputs                                                                                   |
-| ------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------- |
-| **Build & Release** | Build macOS + Windows, create a Release | version (optional), platform (all / macos / windows), create release, prerelease |
-| **Check**           | lint + typecheck + packaging smoke test | whether to run packaging                                                                 |
-
-The Release is created as a **draft**; review the assets, then hit Publish yourself. If the tag already exists, assets are appended to it (`--clobber` overwrites same-named files), so re-runs don't just fail.
-
-Publishing does not use electron-builder's own publish step (`publish: null` in `electron-builder.yml`); a single aggregation job uploads everything with `gh release upload` instead, because three platforms running in parallel would otherwise each try to create the same Release and clobber one another.
-
-When the **Build & Release** workflow creates a release, it also publishes the
-version-matched `@leek-emperor/personae-mcp` stdio launcher to npm and then
-publishes `server.json` with the official `mcp-publisher` CLI. Set the
-repository `NPM_TOKEN` secret (an npm automation token with permission to
-publish that public package) before the first release; MCP Registry
-authentication uses GitHub OIDC and needs no separate secret.
-
-macOS artifacts from CI are adhoc-signed too. For real signing, add `CSC_LINK` / `CSC_KEY_PASSWORD` to the repository secrets and set `notarize` to `true` in `electron-builder.yml`.
+Run [Check](https://github.com/leek-emperor/Personae/actions/workflows/check.yml) separately for lint, type checks and tests. To publish the MCP launcher and registry metadata with a stable release, select `publish_mcp` and configure `NPM_TOKEN`.
 
 ## License
 
