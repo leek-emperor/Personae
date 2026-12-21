@@ -1,14 +1,14 @@
-# Personae 0.3
+# Personae 0.4
 
-[English](README.md) · [接入手册](packages/personae-mcp/README.md) · [录制指南](docs/recording.md) · [自托管中继](scripts/remote/README.md) · [验收记录](docs/v0.3.md)
+[English](README.md) · [接入手册](packages/personae-mcp/README.md) · [Agent Skill](packages/personae-mcp/skills/personae/SKILL.md) · [自动化提速方案](docs/browser-plan.md) · [录制指南](docs/recording.md) · [自托管中继](scripts/remote/README.md) · [0.3 验收记录](docs/v0.3.md)
 
-用不同身份登录同一网站，把指定窗口交给 Agent。工作台显示谁在操作、何时需要人工接管。下图使用演示身份和模拟客户端名称。
+身份默认在主窗口内打开。通过顶栏切换身份，选择「独立窗口」拆出，再用「移回主窗口」恢复内嵌。页面和表单会保留。录制过程中可跨标签页操作，点击「返回录制」检查步骤。
 
 ![工作台和外观设置](docs/workspace.webp)
 
 ## 从源码开始
 
-使用 Node 22+、pnpm 和图形桌面。执行 pnpm install、pnpm dev。添加身份并登录网站。在「连接与配置」选择 Codex 或 Claude Code，点击一键配置。保持 Personae 运行，重启所选客户端，复制验证提示词到新会话。配置完成后无需在 Personae 中填写模型密钥。分支开发期间优先用仓库内的客户端，已发布的旧版 npm 包不兼容新版桥接。
+使用 Node 22+、pnpm 和图形桌面。执行 pnpm install、pnpm dev。添加身份并登录网站。在「连接与配置」选择 Codex、Claude Code、Dsh、pi 或 OpenCode，点击一键配置。保持 Personae 运行，重启所选客户端，复制验证提示词到新会话。配置完成后无需在 Personae 中填写模型密钥。分支开发期间优先用仓库内的客户端，已发布的旧版 npm 包不兼容新版桥接。
 
 
 ```sh
@@ -22,7 +22,8 @@ node scripts/mcp-server.mjs
 ## 工作方式
 
 - 每个身份独立存储登录状态。标签页和弹窗归属同一身份。通过 target 指定后台页面。
-- 不同身份可并行。同一身份单客户端独占，默认空闲 60 秒后释放。控制台可暂停、接管和恢复。已送达页面的动作无法撤回。
+- 用 [`parallel`](docs/browser-plan.md#多身份并行) 一次对多个已打开身份执行同一计划。默认并发 4，可按身份查看进度、取消任务和核对结果。
+- 同一身份单客户端独占，默认空闲 60 秒后释放。控制台可暂停、接管和恢复。已送达页面的动作无法撤回。
 - 在技能面板录制点击和表单，编辑参数、保存、回放或导出 Markdown。
 - 使用 snapshotId 和 ref 一起定位。页面变化后重新观察。act 只支持受限操作，优先使用结构化步骤。
 - 主进程通过本机令牌验证调用。脚本和文件授权默认关闭。发现文件只应由可信客户端读取。同一系统用户下的进程不构成安全隔离。调试用 PERSONAE_DEBUG_CDP=1 会暴露所有身份，仅限隔离测试环境。

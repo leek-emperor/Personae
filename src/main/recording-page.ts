@@ -6,9 +6,20 @@ import type { RecordedStep } from '../shared/recording'
  */
 export function recordingPage(
   request:
-    { start: string } | { stop: true } | { step: RecordedStep; value: string; inspect?: boolean }
+    | { start: string }
+    | { stop: true }
+    | {
+        step: RecordedStep
+        value: string
+        inspect?: boolean
+        nativeClick?: boolean
+        watchId?: string
+      }
 ): string {
-  const world = window as Window & { capture?: AbortController }
+  const world = window as Window & {
+    capture?: AbortController
+    personae?: { watches: Map<string, { start(reads: []): void }> }
+  }
   const sensitive = (el: Element): boolean => {
     const keys = ['type', 'id', 'name', 'autocomplete', 'aria-label', 'placeholder', 'inputmode']
     return /password|secret|hidden|file|auth|token|verification|one.time|otp|pin\b|cvv|cvc|cc-|credit|card|account|captcha|code|密码|验证码|口令|卡号|密钥/i.test(
@@ -40,6 +51,18 @@ export function recordingPage(
     if (sensitive(el)) return 'MANUAL_STEP'
     if (request.inspect) return 'OK'
     el.scrollIntoView({ block: 'center', behavior: 'instant' })
+    if (step.action === 'click') {
+      const rect = el.getBoundingClientRect()
+      const x = Math.floor(rect.x + rect.width / 2),
+        y = Math.floor(rect.y + rect.height / 2)
+      if (!el.contains(document.elementFromPoint(x, y))) return 'WAIT'
+      if (request.nativeClick) return 'POINT:' + JSON.stringify([x, y])
+    }
+    if (request.watchId) {
+      const watch = world.personae?.watches.get(request.watchId)
+      if (!watch) return 'RESULT_UNVERIFIED'
+      watch.start([])
+    }
     el.focus()
     if (step.action === 'click') el.click()
     else if (step.action === 'enter') {

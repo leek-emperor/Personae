@@ -1,14 +1,14 @@
-# Personae 0.3
+# Personae 0.4
 
-[中文](README.zh-CN.md) · [Client guide](packages/personae-mcp/README.md) · [Private relay](scripts/remote/README.md) · [Verification notes](docs/v0.3.md)
+[中文](README.zh-CN.md) · [Client guide](packages/personae-mcp/README.md) · [Agent Skill](packages/personae-mcp/skills/personae/SKILL.md) · [Private relay](scripts/remote/README.md) · [0.3 verification notes](docs/v0.3.md)
 
-Run agents against persistent browser identities. Watch active sessions, take over sign-in and resume work. This demo uses sample identities and simulated client names.
+Identities open inside the workspace. Switch identities in the title bar, use Detach to move a live browser to its own window and Dock to bring it back. Tabs and form state stay intact. Record actions across tabs and return to Recorder to review them.
 
 ![Workspace and appearance](docs/workspace.webp)
 
 ## From source
 
-Use Node 22+, pnpm and a graphical desktop. Run pnpm install and pnpm dev. Add an identity, sign in and choose Codex or Claude Code in Connections. Click Configure, leave Personae running, restart the selected client and paste the verification prompt in a new session. Use this checkout's client until a matching npm version ships.
+Use Node 22+, pnpm and a graphical desktop. Run pnpm install and pnpm dev. Add an identity, sign in and choose Codex, Claude Code, Dsh, pi or OpenCode in Connections. Click Configure, leave Personae running, restart the selected client and paste the verification prompt in a new session. Use this checkout's client until a matching npm version ships.
 
 
 ```sh
@@ -21,7 +21,7 @@ node scripts/mcp-server.mjs
 
 ## How it works
 
-- Each identity owns a persistent partition, tabs and popups. Use target for background work. Agents on separate identities can run in parallel. One client controls an identity until release or idle expiry (60 seconds by default). Pausing cannot undo dispatched actions.
+- Each identity owns a persistent partition, tabs and popups. Use target for background work. Use [`parallel`](packages/personae-mcp/README.md#run-one-plan-across-identities) to run one plan across open identities, inspect progress and cancel individual tasks. One client controls an identity until release or idle expiry (60 seconds by default). Pausing cannot undo dispatched actions.
 - Choose Skills → Start recording. Demonstrate clicks and form entry in one tab, stop, name the parameters and save. Review each replay before confirming. Use Markdown export to share. Recordings exclude popups, iframe content and drag gestures. Review selectors and URL paths before sharing.
 - The remote controller needs a private WSS relay.
 - Pair ref with snapshotId. Re-observe on stale references. Prefer structured steps for act. The desktop dispatches actions directly to an identity-owned WebContents.

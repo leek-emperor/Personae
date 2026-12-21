@@ -1,3 +1,4 @@
+import { bindStrip, refreshStrips, setupStrip, windowFrame } from './window-strip'
 import { bindUpdates, identityChanged } from './events'
 import { dispatch } from './runtime'
 import { setupSessions, forgetSession } from './sessions'
@@ -18,6 +19,8 @@ import {
 } from './agent-bridge'
 import {
   getMcpSetupInfo,
+  extraClientInfo,
+  installClient,
   installCodexConfig,
   isCodexConfigured,
   installClaudeConfig,
@@ -33,6 +36,7 @@ let mainWindow: BrowserWindow | null = null
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1220,
+    ...windowFrame,
     minWidth: 780,
     minHeight: 540,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#191a1c' : '#ffffff',
@@ -41,12 +45,16 @@ function createWindow(): void {
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
+      additionalArguments: [
+        `--personae-locale=${app.getPreferredSystemLanguages()[0] || app.getLocale()}`
+      ],
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false
     }
   })
 
   const win = mainWindow
+  bindStrip(win)
   win.once('ready-to-show', () => win.show())
   win.once('closed', () => {
     if (mainWindow === win) {
@@ -69,6 +77,11 @@ function createWindow(): void {
 }
 
 function registerIpc(): void {
+  setupStrip(() => {
+    if (!mainWindow) createWindow()
+    mainWindow?.show()
+    mainWindow?.focus()
+  })
   ipcMain.handle('runtime:command', (event, name, args) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame)
       throw Error('LOCAL_ONLY')
@@ -134,10 +147,12 @@ function registerIpc(): void {
   // ── MCP 一键配置：用户无需装 Node / agent-browser ──────────────
   ipcMain.handle('mcp:info', async () => ({
     ...getMcpSetupInfo(),
+    clients: await extraClientInfo(),
     claudeInstalled: await isClaudeConfigured(),
     codexInstalled: await isCodexConfigured()
   }))
 
+  ipcMain.handle('mcp:installClient', (_event, key) => installClient(key))
   ipcMain.handle('mcp:installClaude', () => installClaudeConfig())
   ipcMain.handle('mcp:installCodex', () => installCodexConfig())
 
@@ -147,6 +162,7 @@ function registerIpc(): void {
     const theme =
       appearance === 'system' ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : appearance
     identityManager.setTheme(theme)
+    refreshStrips(theme)
     mainWindow?.setBackgroundColor(theme === 'dark' ? '#191a1c' : '#ffffff')
   }
   nativeTheme.on('updated', applyTheme)
@@ -156,6 +172,7 @@ function registerIpc(): void {
   })
   ipcMain.handle('app:setLanguage', (_e, lang: string) => {
     identityManager.setLanguage(lang)
+    refreshStrips(undefined, lang)
   })
 
   // 弹窗拦截开关：默认开，与主流浏览器一致。
@@ -192,6 +209,7 @@ app.whenReady().then(async () => {
   })
 
   bindUpdates((topic) => {
+    if (topic === 'identity') refreshStrips()
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(topic + ':changed')
   })
   // 身份状态变化 → 通知渲染层

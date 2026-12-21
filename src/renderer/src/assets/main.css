@@ -50,6 +50,11 @@
   --sans:
     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Archivo', 'PingFang SC', 'Hiragino Sans GB',
     'Microsoft YaHei', sans-serif;
+  --text-caption: 12px;
+  --text-small: 13px;
+  --text-body: 14px;
+  --text-heading: 17px;
+  --control-height: 38px;
   --r: 7px;
   --r-lg: 10px;
   scrollbar-color: var(--line-strong) transparent;
@@ -79,16 +84,16 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font: 14px/1.55 var(--sans);
+  font: var(--text-body)/1.55 var(--sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
-button,
-input,
-textarea,
-select {
+button:where(:not([data-slot])),
+input:where(:not([data-slot])),
+textarea:where(:not([data-slot])),
+select:where(:not([data-slot])) {
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1.4;
   color: var(--fg);
   border: 1px solid var(--line);
@@ -97,43 +102,47 @@ select {
   padding: 8px 11px;
   min-width: 0;
 }
-input,
-textarea,
-select {
-  background: var(--bg);
+input:where(:not([data-slot])),
+textarea:where(:not([data-slot])),
+select:where(:not([data-slot])) {
+  background: var(--panel);
+  border-color: var(--line-strong);
   transition:
     border-color 0.15s,
     box-shadow 0.15s;
 }
-input:not([type='checkbox'], [type='radio']) {
+input:where(:not([data-slot], [type='checkbox'], [type='radio'])) {
   flex: 1;
+  min-height: var(--control-height);
 }
 input[type='checkbox'],
 input[type='radio'] {
   accent-color: var(--acc);
+  width: 16px;
+  height: 16px;
   margin: 0;
   cursor: pointer;
 }
-input::placeholder,
-textarea::placeholder {
+input:where(:not([data-slot]))::placeholder,
+textarea:where(:not([data-slot]))::placeholder {
   color: var(--dim-2);
 }
-input:focus:not([type='checkbox']),
-textarea:focus,
-select:focus {
+input:where(:not([data-slot])):focus:not([type='checkbox']),
+textarea:where(:not([data-slot])):focus,
+select:where(:not([data-slot])):focus {
   outline: none;
   border-color: var(--acc);
   box-shadow: 0 0 0 3px var(--tint);
 }
-textarea {
+textarea:where(:not([data-slot])) {
   resize: vertical;
 }
-button,
+button:where(:not([data-slot])),
 summary,
-select {
+select:where(:not([data-slot])) {
   cursor: pointer;
 }
-button {
+button:where(:not([data-slot])) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -147,17 +156,17 @@ button {
     border-color 0.15s,
     transform 0.12s;
 }
-button svg {
+button:where(:not([data-slot])) svg {
   flex: none;
 }
-button:where(:hover:not(:disabled)) {
+button:where(:not([data-slot])):where(:hover:not(:disabled)) {
   background-color: color-mix(in srgb, var(--panel-2), var(--line-strong) 35%);
   border-color: var(--line-strong);
 }
-button:active:not(:disabled) {
+button:where(:not([data-slot])):active:not(:disabled) {
   transform: translateY(1px);
 }
-button:disabled {
+button:where(:not([data-slot])):disabled {
   cursor: not-allowed;
   opacity: 0.52;
 }
@@ -202,7 +211,7 @@ p {
   margin: 0;
 }
 h2 {
-  font-size: 16px;
+  font-size: var(--text-heading);
   line-height: 1.4;
   font-weight: 620;
 }
@@ -237,14 +246,14 @@ h2 {
 }
 .hint {
   color: var(--fg-2);
-  font-size: 13px;
+  font-size: var(--text-body);
   margin-bottom: 12px;
 }
 .note,
 .err,
 .empty {
   padding: 12px 14px;
-  font-size: 13px;
+  font-size: var(--text-body);
   overflow-wrap: anywhere;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -299,7 +308,7 @@ details {
   padding-top: 12px;
 }
 summary {
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--fg-2);
   font-weight: 550;
   user-select: none;

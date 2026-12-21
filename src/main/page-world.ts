@@ -1,16 +1,24 @@
 // Runs only in an isolated Chromium world. Keep all closures local to this function.
 // Weak keys give a DOM node a stable number until navigation, even after list reordering.
 export function inPage(name: string, a: Record<string, string>, nonce: string): unknown {
+  type Read = { when: string; ref: string; as: string }
+  type Watch = {
+    start(reads: Read[]): void
+    confirm(reads: Read[]): Promise<unknown>
+    dispose(): void
+  }
   type Entry = { ref: string; role: string; name: string; disabled: boolean; checked?: boolean }
-  type Saved = { entry: Entry; node: WeakRef<HTMLElement>; destination: string | null }
+  type Saved = { entry: Entry; node: WeakRef<HTMLElement>; destination: string }
   const w = window as Window & {
     personae?: {
+      watches: Map<string, Watch>
       ids: WeakMap<Element, string>
       next: number
       history: Map<string, Map<string, Saved>>
     }
   }
   const state = (w.personae ??= {
+    watches: new Map<string, Watch>(),
     ids: new WeakMap<Element, string>(),
     next: 0,
     history: new Map<string, Map<string, Saved>>()
@@ -67,12 +75,23 @@ export function inPage(name: string, a: Record<string, string>, nonce: string): 
       checked: ['radio', 'checkbox'].includes(input.type) ? input.checked : undefined
     }
   }
+  // Virtualized lists may recycle the same button with an identical label.
+  // Keep the row key local to the snapshot, never return it to the client.
+  const destination = (el: HTMLElement): string => {
+    const row = el.closest('[data-row-key],[data-id],[data-key]')
+    return JSON.stringify([
+      el.getAttribute('href'),
+      row?.getAttribute('data-row-key'),
+      row?.getAttribute('data-id'),
+      row?.getAttribute('data-key')
+    ])
+  }
   if (['snapshot', 'observe', 'frame_snapshot'].includes(name)) {
     const full = all(selector)
     const now = new Map<string, Saved>()
     const entries = full.slice(0, 2000).map((el) => {
       const row = entry(el)
-      now.set(row.ref, { entry: row, node: new WeakRef(el), destination: el.getAttribute('href') })
+      now.set(row.ref, { entry: row, node: new WeakRef(el), destination: destination(el) })
       return row
     })
     const prev = state.history.get(a.since)
@@ -121,12 +140,130 @@ export function inPage(name: string, a: Record<string, string>, nonce: string): 
           : undefined
     }
   }
-  if (name === 'wait_for')
-    return (
-      (!a.selector || !!all(a.selector).length) &&
-      (!a.text || (document.body?.innerText ?? '').includes(a.text)) &&
-      (!a.url || location.href.includes(a.url))
+  if (name === 'watch_dispose') return state.watches.get(a.id)?.dispose()
+  const startWatch = (): void => {
+    if (!a.watch) return
+    const { id, reads } = a.watch as unknown as { id: string; reads: Read[] }
+    const watch = state.watches.get(id)
+    if (!watch) throw Error('DOCUMENT_CHANGED: watch expired')
+    watch.start(reads)
+  }
+  if (name === 'watch_start') return startWatch()
+  if (name === 'prepare_press') {
+    if ((a.frame && !document.hasFocus()) || document.activeElement?.matches('iframe,frame'))
+      throw Error('FRAME_NOT_FOCUSED: click or fill the field before sending a key')
+    return startWatch()
+  }
+  if (name === 'watch_confirm') {
+    const watch = state.watches.get(a.id)
+    if (!watch) throw Error('DOCUMENT_CHANGED: watch expired')
+    return watch.confirm(a.reads as unknown as Read[])
+  }
+  if (name === 'watch_arm' || name === 'watch_wait') {
+    const branches = Object.entries(
+      (a.expect ?? {}) as unknown as Record<string, { selector: string }>
     )
+    const outcome = (): string | undefined => {
+      if (name === 'watch_wait') {
+        if (a.url && !location.href.includes(a.url)) return
+        if (a.selector && !all(a.selector).length) return
+        if (a.text && !(document.body?.innerText ?? '').includes(a.text)) return
+        return 'matched'
+      }
+      let found: string | undefined
+      for (const [key, { selector }] of branches) {
+        const nodes = all(selector)
+        if (!nodes.length) continue
+        if (nodes.length > 1 || found !== undefined) throw Error('AMBIGUOUS_EXPECT')
+        found = key
+      }
+      return found
+    }
+    const initial = outcome()
+    if (initial !== undefined) {
+      if (name === 'watch_arm') throw Error('EXPECT_ALREADY_MATCHED')
+      return { matched: true }
+    }
+
+    // Arm before the action. Take the condition and all requested reads in one
+    // renderer turn so replacement rows cannot slip in between CDP round trips.
+    let project: Read[] | undefined
+    let settled = false
+    let resolve: (value: unknown) => void
+    const result = new Promise<unknown>((ok) => {
+      resolve = ok
+    })
+    const probe = (): void => {
+      if (!project || settled) return
+      try {
+        const key = outcome()
+        if (key === undefined) return
+        const data: Record<string, string> = Object.create(null)
+        let remaining = 50000
+        for (const read of project) {
+          if (read.when !== key) continue
+          const matched = all(read.ref)
+          if (!matched.length) return
+          const el = one(matched)
+          const text = el.innerText ?? el.textContent ?? ''
+          remaining -= text.length
+          if (remaining < 0) throw Error('PROJECTION_TOO_LARGE')
+          data[read.as] = text
+        }
+        resolve(name === 'watch_wait' ? { matched: true } : { outcome: key, data })
+      } catch (error) {
+        // Confirmation may arrive later. Store errors without an unhandled rejection.
+        resolve(error)
+      }
+      settled = true
+      disconnect()
+    }
+    const observer = new MutationObserver(probe)
+    // Changes to stylesheets and history.pushState may not mutate the DOM.
+    const fallback = setInterval(probe, 250)
+    const expiry = setTimeout(() => dispose(), Number(a.timeoutMs) + 1000)
+    function disconnect(): void {
+      observer.disconnect()
+      clearInterval(fallback)
+      window.removeEventListener('popstate', probe)
+      window.removeEventListener('hashchange', probe)
+    }
+    function dispose(): void {
+      disconnect()
+      window.removeEventListener('pagehide', dispose)
+      clearTimeout(expiry)
+      state.watches.delete(a.id)
+      resolve(null)
+    }
+    const watch: Watch = {
+      // DOM actions start this watch in the same turn as the mutation. Keep
+      // its first result until the main process claims it, even for a short toast.
+      start(reads) {
+        if (project || outcome() !== undefined) throw Error('EXPECT_ALREADY_MATCHED')
+        project = reads
+      },
+      async confirm(reads) {
+        if (!project) project = reads
+        probe()
+        const value = await result
+        dispose()
+        if (value instanceof Error) throw value
+        return value
+      },
+      dispose
+    }
+    state.watches.set(a.id, watch)
+    observer.observe(document, {
+      subtree: true,
+      attributes: true,
+      characterData: true,
+      childList: true
+    })
+    window.addEventListener('pagehide', dispose)
+    window.addEventListener('popstate', probe)
+    window.addEventListener('hashchange', probe)
+    return name === 'watch_wait' ? watch.confirm([]) : true
+  }
   if (name === 'scroll') {
     window.scrollBy(Number(a.x || 0), Number(a.y ?? 600))
     return { x: scrollX, y: scrollY }
@@ -140,7 +277,7 @@ export function inPage(name: string, a: Record<string, string>, nonce: string): 
       !node ||
       !node.isConnected ||
       !visible(node) ||
-      saved?.destination !== node.getAttribute('href') ||
+      saved?.destination !== destination(node) ||
       JSON.stringify(saved.entry) !== JSON.stringify(entry(node))
     )
       throw Error('STALE_SNAPSHOT: observe this frame again before acting')
@@ -179,12 +316,13 @@ export function inPage(name: string, a: Record<string, string>, nonce: string): 
     const hit = document.elementFromPoint(point.x, point.y)
     if (!hit || !el.contains(hit))
       throw Error('ELEMENT_OBSCURED: dismiss the overlay or scroll before clicking')
-  }
-  if (name === 'click' || name === 'download_file') el.click()
-  else if (name === 'fill' || name === 'select') {
+    startWatch()
+    el.click()
+  } else if (name === 'fill' || name === 'select') {
     if (el.matches('input[type=password],input[type=file],[autocomplete=one-time-code]'))
       throw Error('USER_INPUT_REQUIRED')
     el.focus()
+    startWatch()
     const value = name === 'select' ? a.value : a.text
     if (typeof value !== 'string') throw Error('MISSING_VALUE')
     if (el.isContentEditable) el.textContent = value

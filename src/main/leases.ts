@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Session } from '../shared/sessions'
 
 interface Lease extends Session {
@@ -16,7 +17,8 @@ interface Waiter {
 export class Leases {
   private active = new Map<string, Lease>()
   private waiting = new Map<string, Set<Waiter>>()
-  private busy = new Set<string>()
+  private observers = new Map<string, AbortController>()
+  private busy = new Map<string, AbortController>()
   private publish: (id: string, state: Session | null) => void
 
   constructor(publish: (id: string, state: Session | null) => void) {
@@ -31,7 +33,7 @@ export class Leases {
       identity,
       clientName,
       status,
-      action,
+      action: action || (this.observers.has(id) ? 'watch_page' : action),
       startedAt,
       expiresAt,
       reason,
@@ -47,7 +49,7 @@ export class Leases {
     for (const [id, lease] of this.active) {
       // A pause is a control barrier, never a timeout to bypass. An in-flight
       // action owns its slot until it settles, including after cancellation.
-      if (lease.status === 'running' && !this.busy.has(id) && lease.expiresAt <= Date.now()) {
+      if (lease.status === 'running' && !this.isBusy(id) && lease.expiresAt <= Date.now()) {
         this.release(id, 'local')
       }
     }
@@ -72,13 +74,32 @@ export class Leases {
     return lease
   }
 
+  // A short-lived job can borrow its caller's existing lease. Otherwise use
+  // a distinct owner so cleanup cannot interrupt a concurrent caller or watch.
+  scope(id: string, client: string): { owner: string; finish(): void } | undefined {
+    this.expire()
+    if (this.active.get(id)?.owner === client) return
+    const owner = 'parallel:' + randomUUID()
+    return {
+      owner,
+      finish: () => {
+        const lease = this.active.get(id)
+        if (lease?.owner !== owner) return
+        if (lease.status === 'running') this.release(id, owner)
+        else lease.owner = 'local' // Preserve the pause barrier until the user resumes.
+      }
+    }
+  }
+
   acquire(
     id: string,
     owner: string,
     clientName: string,
     ttl?: number,
-    wait = 0
+    wait = 0,
+    signal?: AbortSignal
   ): Lease | Promise<Lease> {
+    signal?.throwIfAborted()
     this.expire()
     const current = this.active.get(id)
     if (current?.owner === owner) {
@@ -87,13 +108,14 @@ export class Leases {
       current.expiresAt = Date.now() + current.ttl
       return current
     }
-    if (!current && !this.busy.has(id)) return this.grant(id, owner, clientName, ttl ?? 60000)
+    if (!current && !this.isBusy(id)) return this.grant(id, owner, clientName, ttl ?? 60000)
     if (!wait) throw Error('SESSION_BUSY')
     const line = this.waiting.get(id) ?? new Set<Waiter>()
     if (line.size >= 32) throw Error('SESSION_QUEUE_FULL')
     this.waiting.set(id, line)
     return new Promise<Lease>((resolve, reject) => {
       const remove = (): void => {
+        signal?.removeEventListener('abort', waiter.cancel)
         clearTimeout(timer)
         line.delete(waiter)
         if (!line.size) this.waiting.delete(id)
@@ -113,11 +135,12 @@ export class Leases {
         reject(Error('SESSION_TIMEOUT'))
       }, wait)
       line.add(waiter)
+      signal?.addEventListener('abort', waiter.cancel, { once: true })
     })
   }
 
   private next(id: string): void {
-    if (this.active.has(id) || this.busy.has(id)) return
+    if (this.active.has(id) || this.isBusy(id)) return
     const first = this.waiting.get(id)?.values().next().value
     if (first) first.grant()
     else this.publish(id, null)
@@ -134,6 +157,8 @@ export class Leases {
       if (current.owner !== owner) throw Error('NOT_SESSION_OWNER')
       if (current.status !== 'running') throw Error('SESSION_PAUSED')
     }
+    this.busy.get(id)?.abort(Error('SESSION_INTERRUPTED'))
+    this.observers.get(id)?.abort(Error('SESSION_INTERRUPTED'))
     this.active.delete(id)
     this.next(id)
     return true
@@ -149,6 +174,8 @@ export class Leases {
       this.release(id, 'local')
       return null
     }
+    this.busy.get(id)?.abort(Error('SESSION_INTERRUPTED'))
+    this.observers.get(id)?.abort(Error('SESSION_INTERRUPTED'))
     current.status = status
     current.reason = reason
     current.generation++
@@ -161,9 +188,9 @@ export class Leases {
   async localRun(
     id: string,
     action: string,
-    execute: (guard: () => void) => Promise<unknown>
+    execute: (guard: () => void, signal: AbortSignal) => Promise<unknown>
   ): Promise<unknown> {
-    if (this.busy.has(id)) throw Error('ACTION_IN_PROGRESS')
+    if (this.isBusy(id)) throw Error('ACTION_IN_PROGRESS')
     const current = this.active.get(id)
     if (current && current.status === 'running') throw Error('SESSION_BUSY')
     const lease = current ?? this.grant(id, 'local', 'Personae', 60000)
@@ -176,7 +203,7 @@ export class Leases {
   }
 
   isBusy(id: string): boolean {
-    return this.busy.has(id)
+    return this.busy.has(id) || this.observers.has(id)
   }
 
   assertCurrent(lease: Lease): void {
@@ -187,11 +214,15 @@ export class Leases {
   async run(
     lease: Lease,
     action: string,
-    execute: (guard: () => void) => Promise<unknown>,
+    execute: (guard: () => void, signal: AbortSignal) => Promise<unknown>,
     local = false
   ): Promise<unknown> {
     const { identity: id, generation } = lease
-    if (this.busy.has(id)) throw Error('ACTION_IN_PROGRESS')
+    // A single passive observer may overlap the owner's writer. Both stop
+    // immediately when the lease is revoked, paused or handed to a person.
+    const observe = action === 'watch_page' && !local
+    const lane = observe ? this.observers : this.busy
+    if (lane.has(id)) throw Error(observe ? 'WATCH_BUSY' : 'ACTION_IN_PROGRESS')
     const guard = (): void => {
       if (
         this.active.get(id) !== lease ||
@@ -201,16 +232,17 @@ export class Leases {
         throw Error('SESSION_INTERRUPTED')
     }
     guard()
-    this.busy.add(id)
-    lease.action = action
+    const controller = new AbortController()
+    lane.set(id, controller)
+    if (!observe) lease.action = action
     try {
       this.publish(id, this.state(id))
-      const result = await execute(guard)
+      const result = await execute(guard, controller.signal)
       guard()
       return result
     } finally {
-      this.busy.delete(id)
-      lease.action = ''
+      lane.delete(id)
+      if (!observe) lease.action = ''
       if (this.active.get(id) === lease) {
         if (lease.status === 'running') lease.expiresAt = Date.now() + lease.ttl
         this.publish(id, this.state(id))

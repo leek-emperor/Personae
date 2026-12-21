@@ -4,7 +4,13 @@ All three clients use one command catalog and one local desktop connection. Inst
 
 ## MCP
 
-Select **Codex** or **Claude Code** in Connections and click Configure, or configure a stdio client with command `npx` and arguments `["-y", "@leek-emperor/personae-mcp"]`. Each process gets its own session. Start with `list_identities`. Call `load_skill` for usage hints. The desktop mediates agent actions and human approvals.
+Select Codex, Claude Code, Dsh, pi or OpenCode in Connections and click Configure, or configure a stdio client with command `npx` and arguments `["-y", "@leek-emperor/personae-mcp"]`. Each process gets its own session. Run `doctor` once, then `list_identities`. The desktop mediates agent actions and human approvals.
+
+## Portable Agent Skill
+
+Copy the [personae skill directory](skills/personae/SKILL.md) into your agent's skill search path. The desktop also ships it under `Resources/skills/personae/`. A host without skill discovery can call `load_skill` with `{"section":"personae"}` over MCP to read the same Markdown. The CLI returns the Markdown as a JSON string via `personae load_skill --section personae`. Use `list_skills` for recorded browser workflows.
+
+The agent needs local tool access under the same OS account. With a matching package installed, launch `personae-mcp` as a stdio subprocess or use the CLI below. Neither path requires editing client configuration. Keep the same MCP process or CLI session for the whole task.
 
 ## CLI
 
@@ -49,7 +55,7 @@ try {
 }
 ```
 
-Use one client per independent task. Calls return the desktop's JSON result. The optional third argument accepts `{ signal }`. Cancelling a request stops waiting for its response. Check page state before retrying a mutation.
+Use one client per independent task. Calls return the desktop's JSON result. The optional third argument accepts `{ signal }`. Cancellation interrupts remaining plan steps. An action already dispatched may still complete. Check its receipt and the page before continuing.
 
 ## Workflow guide
 
@@ -57,6 +63,7 @@ Use one client per independent task. Calls return the desktop's JSON result. The
 | --- | --- |
 | Pick an account | `list_identities` → `open_identity` → `check_account` |
 | Read another tab | `list_tabs` → `snapshot` with `target` |
+| Run one plan across identities | `parallel` → `parallel_status` or `parallel_cancel` |
 | Avoid stale actions | Supply `snapshotId` with an `@eN` ref. Request a diff with `since`. |
 | Hand off sign-in | `request_takeover` → wait for the person → `get_session_status` |
 | Replay a recording | `list_skills` → `get_skill` → `run_skill` with local confirmation |
@@ -84,10 +91,77 @@ const result = await client.withSession('work', async ({ call, batch }) => {
 })
 ```
 
-Await all calls inside the callback. The client attempts release even on failure. A failed batch can leave earlier page changes in place. Inspect the page before retrying.
+Await all calls inside the callback. Pass `{ waitMs: 5000, signal: controller.signal }` as the third argument to `withSession` to cancel queuing and in-flight requests. Cancellation cannot undo actions already sent to the page. The client attempts release even on failure. A failed batch can leave earlier page changes in place. Inspect the page before retrying.
+
+Each `withSession` uses its own owner. Save the callback's `receipt` function before sending a plan. After cancellation or release, `await receipt(runId)` can still check its status without opening a new session. Other scoped calls end with the callback.
+
+## Run one plan across identities
+
+Check `doctor.capabilities.parallel === 1`. Choose 1–50 distinct, authorized, open identity IDs. Replace the example IDs with values from `list_identities` and `list_tabs`. Pass the same JSON to MCP `parallel`, SDK `client.call('parallel', input)`, or the CLI.
+
+```sh
+personae parallel --session report --stdin <<'JSON'
+{
+  "runId": "daily-1",
+  "identities": ["work", "team"],
+  "targets": {"work": "tab-12", "team": "tab-24"},
+  "concurrency": 2,
+  "commands": [{"name": "get_text", "args": {"ref": "h1"}, "as": "title"}]
+}
+JSON
+```
+
+- **Scope.** Use plan steps with CSS selectors. Snapshot refs belong to one page. Only omit a target for a read on an identity with a single ordinary tab. Interactions (including hover and scroll) and pagination require explicit targets for every identity and a fresh `runId`. To reuse a saved query, replace `commands` with `templateId` and optional `params`. The first identity supplies the definition. Each target must match its saved origin.
+- **Scheduling.** Concurrency defaults to 4 and accepts 1–8. `timeoutMs` applies per identity. Failures are isolated by default. With `onError: "stop"`, active tasks finish and queued work is skipped after a failure. The desktop releases temporary leases. Release any leases you already held separately.
+- **Progress.** Supply a fresh `runId` up front. From another shell run `personae parallel status --session report --run-id daily-1` or `personae parallel cancel --session report --run-id daily-1`. In MCP or SDK call `parallel_status` or `parallel_cancel` with `{"runId":"daily-1"}` on the same client. To stop specific identities, add `--identities '["team"]'` or include `"identities":["team"]` in the cancellation request. In-flight actions can take time to settle. Poll until the run leaves `running`. The desktop keeps metadata for explicit run IDs for 15 minutes after completion, or until it exits. These calls and duplicate submissions return metadata only. Keep the original response and check each entry in `results` for `state`, `data` and `unverified`. Verify interrupted writes on the page before retrying.
+
+## Browser plans
+
+Check `doctor.capabilities` once per connection. Use `act` with `mode: "plan"` when `plan` is 1. Pin an identity **ID** and a tab **ID** from `list_tabs`. On older desktops, keep using structured batches. Never silently replay writes on a different client or tab.
+
+```sh
+personae batch --session report-1 --stdin <<'JSON'
+{
+  "identity": "work", "target": "tab-12", "mode": "plan",
+  "commands": [{
+    "name": "collect", "as": "review",
+    "args": {
+      "rows": "#report tr[data-id]", "key": "data-id",
+      "where": {"field": "data-state", "equals": "review"},
+      "reduce": "countDistinct"
+    }
+  }]
+}
+JSON
+personae release_session --identity work --session report-1
+```
+
+- **Results.** Check `state`, then `data.review.complete` and `scope`. A DOM count covers only visible matching rows in the rendered document. For a full report provide a `total` selector with the unfiltered unique count. Empty results require a visible zero. Pagination requires both `version` (stable dataset marker) and `total` alongside `pages: {next, cursor, end, max}`. Start numeric cursors at 1, render each cursor and its rows together and hide or disable Next on the last page. A partial result cannot establish a count.
+- **Branches.** Attach `expect: {found: {selector: "#loaded"}}` to a click, fill, select or press. Follow immediately with `{"name":"get_text","args":{"ref":"#status"},"when":"found","as":"status"}`. Use new, unique conditions tied to the operation. The page must stay in the same document. Read `outcome` and `data.status`. Use `load_skill` sections `plan` and `collect` for details.
+- **Receipts.** Choose a fresh `runId` before a write. On interruption request `plan_receipt` with identity and run ID through the same client. For 15 minutes while the desktop stays running, repeating the identical request with that ID returns metadata only. Different inputs conflict. `unverified` lists dispatched steps without a confirmed outcome. Inspect the page after unknown results, expired receipts, restarts or any interruption. A completed plan alone does not establish a successful submission.
+- **Reusable queries.** Call `save_query` with identity, target and named read commands. Only `get_url`, CSS `get_text` and single-page `collect` are supported. Use `"equals":"{{status}}"` for a parameter. Supply `templateId` and `params: {"status":"review"}` in place of commands for later plans on the same identity and origin. Definitions are stored locally. Keep secrets out of them. Manage them with `list_queries` and `delete_query`.
+- **Live observations.** Call `watch_page` with identity and target. Pass the returned cursor as `since` for the next change. Set `visual: true` only for authorized screen content. This sends a JPEG of the tab to the caller. A single observer can overlap the same owner's actions. Stop or abort it when done.
+
+```js
+await client.withSession('work', async ({ watch }) => {
+  for await (const update of watch({ target: 'tab-12', limit: 10, timeoutMs: 2000 })) {
+    console.log(update.fields)
+  }
+})
+```
+
+For MCP hosts that refresh their tool list after notifications, set `PERSONAE_MCP_PROFILE=compact` on the stdio process. It starts with nine tools. Use `load_skill` with a tool's name as the section to reveal it. Section `parallel` reveals execution, progress and cancellation together. Successful single-page counts without an explicit run ID return only state and named data. Other hosts can keep the default full catalog.
 
 ### Desktop setup
 
 The app registers a user-scoped stdio server named `personae`. It uses the bundled runtime and backs up existing files before updating them. Codex uses `~/.codex/config.toml` or `$CODEX_HOME/config.toml`. Claude Code uses `~/.claude.json` or `$CLAUDE_CONFIG_DIR/.claude.json`. Keep backups private. Reconfigure after moving the app.
 
 Restart the client. Inspect registration with `codex mcp get personae` or `claude mcp list` in a trusted project. To verify the live connection, ask the client to run `doctor` and `list_identities`. An empty list is valid. Model credentials stay with the external client.
+
+| Client | Default configuration | Check |
+| --- | --- | --- |
+| DeepSeek Harness (Dsh web) | `~/.dsh/profiles/web/cordis.patch.yml` | Run `dsh web --dump-config` locally and check the `mcp-manager` entry, then restart `dsh web`. |
+| pi with built-in MCP | `~/.pi/agent/mcp.json` | Run `pi mcp list` and use `/reload` in existing sessions. |
+| OpenCode | `~/.config/opencode/opencode.json` or existing `opencode.jsonc` | Run `opencode mcp list`. |
+
+Close Dsh before setup. When editing manually, merge the Personae entry into the existing manager's servers to preserve other services. Keep configuration dumps private. The desktop respects `DSH_HOME`, `PI_CODING_AGENT_DIR`, `OPENCODE_CONFIG` and `XDG_CONFIG_HOME` from its own environment.

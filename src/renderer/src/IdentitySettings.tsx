@@ -59,7 +59,8 @@ export function IdentitySettings({
           .split(/[,，]/)
           .map((tag) => tag.trim())
           .filter(Boolean),
-        idleMinutes: Number(data.get('idleMinutes'))
+        idleMinutes: Number(data.get('idleMinutes')),
+        backgroundBoost: data.has('backgroundBoost')
       })
       setSaved(true)
     })
@@ -109,6 +110,22 @@ export function IdentitySettings({
               defaultValue={item.idleMinutes ?? 0}
             />
           </label>
+          <div className="ws-background-boost">
+            <label className="ws-select">
+              <input
+                type="checkbox"
+                name="backgroundBoost"
+                defaultChecked={item.backgroundBoost === true}
+                aria-describedby="boost-hint"
+              />
+              {zh ? '加速独立窗口的后台任务' : 'Speed up background tasks in detached windows'}
+            </label>
+            <p id="boost-hint" className="hint">
+              {zh
+                ? 'Agent 操作期间，独立窗口的所有标签页都可能消耗更多电量。嵌入主窗口时保持节能。'
+                : 'All tabs in this window may use more power during agent actions. Embedded tabs keep normal power saving.'}
+            </p>
+          </div>
           <div className="row">
             <button className="primary" disabled={busy}>
               {zh ? '保存设置' : 'Save settings'}

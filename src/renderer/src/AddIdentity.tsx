@@ -1,3 +1,6 @@
+import { Button } from './components/ui/button'
+import { Input } from './components/ui/input'
+import { Checkbox } from './components/ui/checkbox'
 import { useEffect, useRef, useState } from 'react'
 import type { IdentityState } from '../../preload/types'
 import { DICTS, type Lang } from './i18n'
@@ -92,7 +95,7 @@ export function AddIdentity({
         await window.api.identity.open(item.id)
       } catch {
         warnings.push(
-          zh ? '窗口未打开，请在列表中重试。' : 'Window did not open. Retry from the list.'
+          zh ? '身份未打开，请在列表中重试。' : 'Window did not open. Retry from the list.'
         )
       }
     }
@@ -123,7 +126,7 @@ export function AddIdentity({
         </p>
         <label>
           {zh ? '身份名称' : 'Identity name'}
-          <input
+          <Input
             name="name"
             maxLength={120}
             required
@@ -133,7 +136,7 @@ export function AddIdentity({
         </label>
         <label>
           {zh ? '主页（选填）' : 'Home page (optional)'}
-          <input
+          <Input
             name="homeUrl"
             placeholder={
               zh ? 'example.com，留空使用默认主页' : 'example.com or leave blank for default'
@@ -144,7 +147,7 @@ export function AddIdentity({
         </label>
         <label>
           {zh ? '分组（选填）' : 'Group (optional)'}
-          <input
+          <Input
             name="group"
             maxLength={128}
             list="profile-groups"
@@ -159,8 +162,8 @@ export function AddIdentity({
           ))}
         </datalist>
         <label className="open-after">
-          <input type="checkbox" name="open" disabled={busy} />
-          {zh ? '添加后打开浏览器窗口' : 'Open a browser window after adding'}
+          <Checkbox name="open" disabled={busy} />
+          {zh ? '添加后立即打开' : 'Open after adding'}
         </label>
         {error && (
           <div className="err" role="alert">
@@ -168,12 +171,12 @@ export function AddIdentity({
           </div>
         )}
         <footer>
-          <button type="button" onClick={onCancel} disabled={busy}>
+          <Button variant="outline" type="button" onClick={onCancel} disabled={busy}>
             {zh ? '取消' : 'Cancel'}
-          </button>
-          <button className="primary" disabled={busy}>
+          </Button>
+          <Button type="submit" disabled={busy}>
             {busy ? (zh ? '正在添加…' : 'Adding…') : DICTS[lang].addIdentity}
-          </button>
+          </Button>
         </footer>
       </form>
     </dialog>

@@ -4,6 +4,7 @@ export type IdentityPreferences = {
   favorites?: string[]
   /** Freeze background tabs after this many minutes. Zero or unset disables it. */
   idleMinutes?: number
+  backgroundBoost?: boolean
   lastUsedAt?: number
 }
 

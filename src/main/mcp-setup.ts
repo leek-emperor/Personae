@@ -1,3 +1,5 @@
+import { clientProfiles, inspectClients } from './mcp-clients'
+import type { ExtraClient } from '../preload/types'
 import type { InstallResult } from '../preload/types'
 import { randomUUID } from 'crypto'
 import { app } from 'electron'
@@ -253,4 +255,14 @@ async function install(
   } finally {
     await rm(temp, { force: true }).catch(() => {})
   }
+}
+
+export function extraClientInfo(): ReturnType<typeof inspectClients> {
+  return inspectClients(clientProfiles(nodeRuntimePath(), mcpScriptPath()))
+}
+export function installClient(key: ExtraClient): Promise<InstallResult> {
+  const profiles = clientProfiles(nodeRuntimePath(), mcpScriptPath())
+  if (!Object.hasOwn(profiles, key)) throw Error('Unsupported MCP client')
+  const profile = profiles[key]
+  return install(profile.path, profile.update, profile.initial)
 }

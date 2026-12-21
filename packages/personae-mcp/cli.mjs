@@ -2,12 +2,18 @@
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { createClient, catalog, diagnostic, version } from './client.mjs'
-import { lookup, validateArgs } from './catalog.mjs'
+import { lookup, validateArgs, collectArgs } from './catalog.mjs'
 
 const aliases = {
   'identity list': 'list_identities',
   open: 'open_identity',
   batch: 'act',
+  'plan receipt': 'plan_receipt',
+  'parallel status': 'parallel_status',
+  'parallel cancel': 'parallel_cancel',
+  'query list': 'list_queries',
+  'query save': 'save_query',
+  'query delete': 'delete_query',
   'tab list': 'list_tabs',
   'tab create': 'create_tab',
   'tab activate': 'activate_tab',
@@ -27,7 +33,11 @@ function kebab(value) {
 }
 
 const examples = {
+  parallel: `personae parallel --session report --run-id daily-1 --dry-run --identities '["work","team"]' --commands '[{"name":"get_text","args":{"ref":"h1"},"as":"title"}]'`,
+  parallel_status: 'personae parallel status --session report --run-id daily-1',
+  parallel_cancel: `personae parallel cancel --session report --run-id daily-1 --identities '["team"]'`,
   act: `personae batch --identity work --dry-run --args '{"commands":[{"name":"wait_for","args":{"selector":"main"}},{"name":"get_text","args":{"ref":"main"}}]}'`,
+  save_query: `personae query save --identity work --target tab-12 --dry-run --commands '[{"name":"get_text","args":{"ref":"h1"},"as":"title"}]'`,
   click: 'personae click --identity work --text "View report"',
   fill: 'personae fill --identity work --label Search --text report',
   snapshot: 'personae snapshot --identity work --since SNAPSHOT_ID',
@@ -52,6 +62,18 @@ function help(tool) {
       'personae ' + tool.name + '   ' + tool.description,
       ...rows,
       'Use --args JSON or --stdin for a JSON argument object. --dry-run checks inputs offline.',
+      ...(tool.name === 'act'
+        ? [
+            `personae act --mode plan --identity work --target tab-12 --dry-run --commands '[{"name":"get_url","as":"url"}]'`,
+            'Use personae schema collect for aggregate step arguments.'
+          ]
+        : []),
+      ...(tool.name === 'parallel'
+        ? [
+            'Use open identity IDs. Supply --targets as a JSON map of identity IDs to tab IDs.',
+            'Use the same --session and --run-id for parallel status or parallel cancel.'
+          ]
+        : []),
       ...(examples[tool.name] ? ['', examples[tool.name]] : [])
     ].join('\n')
   }
@@ -84,12 +106,15 @@ async function main(argv) {
   if (!argv.length || ['--help', '-h'].includes(argv[0])) return console.log(help())
   if (argv[0] === '--version') return console.log(version)
   if (argv[0] === 'help') return console.log(help(argv.length > 1 ? asTool(argv.slice(1)) : null))
+  if (argv[0] === 'schema' && argv[1] === 'collect' && argv.length === 2)
+    return console.log(JSON.stringify(collectArgs))
   if (argv[0] === 'schema')
     return console.log(JSON.stringify(argv.length > 1 ? asTool(argv.slice(1)) : catalog))
   if (argv.length === 1 || (argv.length === 2 && ['--help', '-h'].includes(argv[1]))) {
     const group = argv[0]
     const matches = Object.keys(aliases).filter((key) => key.startsWith(group + ' '))
-    if (matches.length)
+    // parallel is both an executable command and a group with status/cancel.
+    if (matches.length && !catalog.some((item) => item.name === group))
       return console.log(
         matches
           .map((key) => 'personae ' + key + '   ' + lookup(aliases[key]).description)
@@ -143,13 +168,17 @@ async function main(argv) {
   const client = createClient({ clientId, clientName: 'Personae CLI' })
   if (values['dry-run']) {
     validateArgs(tool.name, args)
-    if (tool.name === 'act' && args.commands.some((c) => typeof c === 'string'))
+    if (tool.name === 'act' && args.commands?.some((c) => typeof c === 'string'))
       throw Error('INVALID_ARGUMENT: --dry-run supports structured steps only')
     return console.log(
       JSON.stringify({
         valid: true,
         tool: tool.name,
         steps: args.commands?.length,
+        ...(tool.name === 'parallel' ? { identities: args.identities.length } : {}),
+        ...(args.templateId && ['act', 'parallel'].includes(tool.name)
+          ? { templateResolved: false }
+          : {}),
         executed: false
       })
     )

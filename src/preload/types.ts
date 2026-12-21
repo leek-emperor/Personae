@@ -36,6 +36,7 @@ export type IdentityState = IdentityPreferences & {
   homeUrl: string
   createdAt: number
   partition: string
+  detached: boolean
   isOpen: boolean
   targetId: string | null
   currentUrl: string | null
@@ -60,7 +61,10 @@ export type CdpTarget = {
   url: string
 }
 
+export type ExtraClient = 'dsh' | 'pi' | 'opencode'
+export type ClientSetup = { path: string; snippet: string; installed: boolean }
 export type McpSetupInfo = {
+  clients: Record<ExtraClient, ClientSetup>
   nodeRuntime: string
   scriptPath: string
   agentBrowser: string
@@ -100,12 +104,14 @@ export type Api = {
   }
   mcp: {
     info: () => Promise<McpSetupInfo>
+    installClient: (key: ExtraClient) => Promise<InstallResult>
     installClaude: () => Promise<InstallResult>
     installCodex: () => Promise<InstallResult>
   }
   app: {
     setTheme: (theme: 'system' | 'dark' | 'light') => Promise<void>
     onDashboardChanged: (handler: () => void) => () => void
+    systemLocale?: string
     setLanguage: (lang: string) => Promise<void>
     getPopupBlocker: () => Promise<boolean>
     setPopupBlocker: (enabled: boolean) => Promise<boolean>

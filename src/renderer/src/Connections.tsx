@@ -18,7 +18,7 @@ interface Props {
   refresh: () => Promise<void>
 }
 
-const clients = ['codex', 'claude'] as const
+const clients = ['codex', 'claude', 'dsh', 'pi', 'opencode'] as const
 type Client = (typeof clients)[number]
 export function Connections({ identities, info, mcp, lang, refresh }: Props): React.JSX.Element {
   const [client, setClient] = useState<Client>('codex')
@@ -45,7 +45,9 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
   async function install(): Promise<void> {
     const result = await (client === 'codex'
       ? window.api.mcp.installCodex()
-      : window.api.mcp.installClaude())
+      : client === 'claude'
+        ? window.api.mcp.installClaude()
+        : window.api.mcp.installClient(client))
     setInstalled(result)
     if (!result.ok) throw Error(result.error || t.writeFailed)
     await refresh()
@@ -62,12 +64,32 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
     timer.current = setTimeout(() => setCopied(''), 2000)
   }
   if (!mcp || !info) return <p>{t.loading}</p>
-  const titles = { codex: 'Codex', claude: 'Claude Code' }
+  const titles = {
+    codex: 'Codex',
+    claude: 'Claude Code',
+    dsh: 'Dsh',
+    pi: 'pi',
+    opencode: 'OpenCode'
+  }
   const codex = client === 'codex'
   const title = titles[client]
-  const configured = codex ? mcp.codexInstalled : mcp.claudeInstalled
-  const path = codex ? mcp.codexConfigPath : mcp.claudeConfigPath
-  const snippet = codex ? mcp.codexToml : mcp.claudeCommand
+  const claude = client === 'claude'
+  const {
+    installed: configured,
+    path,
+    snippet
+  } = codex
+    ? { installed: mcp.codexInstalled, path: mcp.codexConfigPath, snippet: mcp.codexToml }
+    : claude
+      ? { installed: mcp.claudeInstalled, path: mcp.claudeConfigPath, snippet: mcp.claudeCommand }
+      : mcp.clients[client]
+  const check = {
+    codex: 'codex mcp get personae',
+    claude: 'claude mcp list',
+    dsh: 'dsh web --dump-config',
+    pi: 'pi mcp list',
+    opencode: 'opencode mcp list'
+  }[client]
   const verify = zh
     ? '请调用 Personae 的 doctor 检查连接，再用 list_identities 告诉我有多少个浏览器身份。不要打开网页或修改设置。'
     : 'Run Personae’s doctor, then list_identities and tell me how many browser identities are available. Do not open pages or change settings.'
@@ -138,6 +160,20 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
             : 'Add Personae to your user MCP configuration. Existing files are backed up before changes. No API key required.'}
         </p>
         <code className="path">{path}</code>
+        {client === 'dsh' && (
+          <p>
+            {zh
+              ? '适用于 DeepSeek Harness 的 web 配置。先退出 Dsh，保存后运行 dsh web。手动合并时请保留 mcp-manager 下的其他服务。'
+              : 'For the DeepSeek Harness web profile. Quit Dsh before setup and restart with dsh web. Preserve other mcp-manager servers when merging manually.'}
+          </p>
+        )}
+        {client === 'pi' && (
+          <p>
+            {zh
+              ? '需要支持 pi mcp 的版本。已打开的会话可执行 /reload。'
+              : 'Requires a version with pi mcp. Use /reload in an open session.'}
+          </p>
+        )}
         {!mcp.scriptExists && (
           <div role="alert" className="err">
             {t.missing}
@@ -160,7 +196,7 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
           </button>
           {copyButton(
             'prompt',
-            buildAgentPrompt(mcp, identities, lang, client),
+            buildAgentPrompt(identities, lang, title, path, snippet),
             zh ? '复制接入提示词' : 'Copy setup prompt'
           )}
         </div>
@@ -179,7 +215,7 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
         <details key={client}>
           <summary>{zh ? '手动配置' : 'Manual setup'}</summary>
           <p>
-            {codex
+            {!claude
               ? zh
                 ? '将以下配置合并到上方文件。'
                 : 'Merge this section into the file above.'
@@ -190,7 +226,11 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
           <pre className="snippet" tabIndex={0}>
             {snippet}
           </pre>
-          {copyButton('manual', snippet, codex ? t.copyToml : t.copyClaude)}
+          {copyButton(
+            'manual',
+            snippet,
+            codex ? t.copyToml : claude ? t.copyClaude : zh ? '复制配置' : 'Copy configuration'
+          )}
         </details>
         <hr />
         <h2>{zh ? '2 · 验证连接' : '2 · Verify the connection'}</h2>
@@ -199,13 +239,16 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
             ? `保持 Personae 运行，重启 ${title}，在新对话中发送下面的提示。返回身份数量即表示连接成功，即使数量为 0。`
             : `Keep Personae running, restart ${title} and send this in a new conversation. An identity count, even zero, confirms the connection.`}
         </p>
-        {!codex && (
+        {claude && (
           <p>
             {zh
               ? '请在你信任的项目中打开 Claude Code，用 /mcp 查看状态。未信任的目录可能会跳过连接检查。'
               : 'Open Claude Code in a project you trust and check /mcp. Claude Code may skip the connection check in untrusted folders.'}
           </p>
         )}
+        <p>
+          {zh ? '终端检查配置' : 'Check configuration in a terminal'} <code>{check}</code>
+        </p>
         <p className="verification">
           <Icon name="terminal" />
           {verify}

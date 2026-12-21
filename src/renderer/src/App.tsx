@@ -258,15 +258,15 @@ function App(): React.JSX.Element {
             <p>
               {view === 'workspace'
                 ? zh
-                  ? `已打开 ${open} 个窗口 · ${sessions.length} 个控制会话`
+                  ? `已打开 ${open} 个身份 · ${sessions.length} 个控制会话`
                   : `${open} open · ${sessions.length} session${sessions.length === 1 ? '' : 's'}`
                 : view === 'activity'
                   ? zh
                     ? '仅保留本次运行的最近 300 条操作，不含输入和页面内容。'
                     : 'Up to 300 recent actions in memory. Inputs and page content stay out of this log.'
                   : zh
-                    ? '连接 Codex 或 Claude Code，使用本机浏览器。'
-                    : 'Connect Codex or Claude Code to your local browser.'}
+                    ? '选择要连接的 Agent，授权它使用本机浏览器。'
+                    : 'Connect an agent to your local browser.'}
             </p>
           </div>
           <div className="utilities">
@@ -323,8 +323,8 @@ function App(): React.JSX.Element {
                     </strong>
                     <p>
                       {zh
-                        ? '填写名称和常用网址，打开窗口登录。每个身份独立保存登录状态。'
-                        : 'Enter a name and website, then open its window to sign in. Each identity keeps its own sign-in.'}
+                        ? '填写名称和常用网址，打开身份登录。每个身份独立保存登录状态。'
+                        : 'Enter a name and website, then open it to sign in. Each identity keeps its own sign-in.'}
                     </p>
                   </div>
                   <button onClick={() => jump('connect')}>

@@ -1,3 +1,4 @@
+import { forgetQueries } from './saved-query'
 import { dashboardChanged } from './events'
 import { app, Notification } from 'electron'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -10,7 +11,7 @@ import { onRecordingEnd } from './recorder'
 import { remoteSessionChanged, disconnectRemote } from './remote'
 
 type Args = Record<string, unknown>
-type Execute = (guard: () => void) => Promise<unknown>
+type Execute = (guard: () => void, signal?: AbortSignal) => Promise<unknown>
 const leases = new Leases((id, state) => {
   identityManager.setToolbar(id, state)
   remoteSessionChanged(id, state)
@@ -68,6 +69,7 @@ function authorize(name: string, args: Args, p: Permissions): void {
   )
     throw Error('FILE_PERMISSION_REQUIRED')
   if (name !== 'act') return
+  if (args.mode === 'plan' && args.templateId && !args.commands) return // read-only templates validated on expansion
   if (!Array.isArray(args.commands)) throw Error('INVALID_COMMANDS')
   for (const item of args.commands) {
     if (typeof item === 'string') {
@@ -126,6 +128,7 @@ export function setupSessions(): void {
 }
 
 export function forgetSession(id: string): void {
+  forgetQueries(id)
   disconnectRemote(id)
   forgetAccounts(id)
   recordingLocks.delete(id)
@@ -208,6 +211,8 @@ function unlockRecording(id: string): void {
 }
 
 function succeeded(result: unknown): boolean {
+  if (result && typeof result === 'object' && 'runId' in result && 'state' in result)
+    return result.state === 'done'
   return !(result && typeof result === 'object' && 'ok' in result && result.ok === false)
 }
 
@@ -216,7 +221,9 @@ export async function withSession(
   args: Args,
   clientId: string,
   clientName: string,
-  execute: Execute
+  execute: Execute,
+  disconnect?: AbortSignal,
+  temporary = false
 ): Promise<unknown> {
   const id = args.identity as string
   const local = clientId === 'local'
@@ -226,6 +233,7 @@ export async function withSession(
       .slice(0, 48) || 'Agent'
   const started = Date.now()
   let ok = false
+  let scope: ReturnType<Leases['scope']>
   try {
     if (name === 'list_sessions')
       return leases.list().filter((s) => local || isAgentEnabled(s.identity))
@@ -247,7 +255,8 @@ export async function withSession(
     const acquire = name === 'acquire_session'
     const ttl = acquire && args.ttlMs !== undefined ? bounded(args.ttlMs, 10000, 300000) : undefined
     const wait = acquire && args.waitMs !== undefined ? bounded(args.waitMs, 0, 60000) : 0
-    const lease = await leases.acquire(id, clientId, client, ttl, wait)
+    if (temporary) scope = leases.scope(id, clientId)
+    const lease = await leases.acquire(id, scope?.owner ?? clientId, client, ttl, wait, disconnect)
     authorize(name, args, policy(id))
     leases.assertCurrent(lease)
     if (acquire) {
@@ -266,14 +275,15 @@ export async function withSession(
       ok = true
       return state
     }
-    const result = await leases.run(lease, name, (guard) =>
+    const result = await leases.run(lease, name, (guard, signal) =>
       name === 'check_account'
         ? checkAccount(id, identityManager.page(id, args.target as string | undefined))
-        : execute(guard)
+        : execute(guard, signal)
     )
     ok = succeeded(result)
     return result
   } finally {
+    scope?.finish()
     // In-memory metadata only. Never retain inputs, URLs, screenshots, output,
     // takeover reasons, thrown messages or session credentials.
     if (

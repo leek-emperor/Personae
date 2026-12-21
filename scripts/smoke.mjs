@@ -9,9 +9,25 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { createClient } from '../packages/personae-mcp/client.mjs'
 import electron from 'electron'
+const benchmark = process.env.PERSONAE_BENCH === '1' ? await import('./bench-browser.mjs') : null
 const home = mkdtempSync(join(tmpdir(), 'personae-check-'))
-const site = createServer((_, res) => {
+const arrivals = []
+const site = createServer((req, res) => {
   res.setHeader('content-type', 'text/html')
+  // Neither plan can finish until both identities have clicked.
+  if (req.url.startsWith('/gate/')) {
+    arrivals.push({ id: req.url.at(-1), res })
+    if (arrivals.length === 2) for (const hit of arrivals) hit.res.end(hit.id)
+    return
+  }
+  if (req.url.startsWith('/parallel/'))
+    return res.end(`<button id="submit" onclick="fetch('/gate/'+location.pathname.at(-1))
+      .then(r=>r.text()).then(id=>{statusLine.textContent=id;statusLine.hidden=false})">Run</button>
+      <div id="statusLine" hidden></div>`)
+  if (req.url === '/plan')
+    return res.end(`<button id="submit" onclick="count.textContent++ ;setTimeout(()=>statusLine.hidden=false,25)">Run</button>
+    <div id="statusLine" hidden>Done</div><div id="count">0</div>`)
+  if (benchmark && req.url === '/report') return res.end(benchmark.report)
   res.end(
     '<title>Demo</title><button onclick="confirm(1)">Ask</button><input aria-label="Search"><button onclick="this.textContent=123">Save</button><div id="note">ok</div><iframe srcdoc="<button>Child</button>"></iframe>' +
       Array.from({ length: 100 }, (_, i) => '<button>Action ' + i + '</button>').join('')
@@ -57,6 +73,25 @@ try {
   const call = (name, args = {}) => agent.call(name, { identity: 'a', ...args })
   await Promise.all([call('open_identity'), other.call('open_identity', { identity: 'b' })])
   await assert.rejects(other.call('snapshot', { identity: 'a' }), /SESSION_BUSY/)
+  const abort = new AbortController()
+  const cancelled = assert.rejects(
+    other.withSession('a', () => assert.fail('cancelled waiter ran'), {
+      waitMs: 5000,
+      signal: abort.signal
+    }),
+    /cancelled/i
+  )
+  async function waitQueue(expected) {
+    for (let i = 0; i < 100; i++) {
+      if ((await call('get_session_status')).queue === expected) return
+      await sleep(10)
+    }
+    assert.fail('Expected queue length ' + expected)
+  }
+  await waitQueue(1)
+  abort.abort()
+  await cancelled
+  await waitQueue(0)
   await call('wait_for', { selector: '#note' })
   await assert.rejects(call('eval_js', { expression: '1' }), /RAW_PERMISSION/)
   const snap = await call('snapshot')
@@ -87,7 +122,57 @@ try {
   assert.equal((await call('click', { text: 'Ask' })).interrupted, true)
   assert.equal((await call('get_dialog')).type, 'confirm')
   await call('handle_dialog', { accept: false })
+  const target = (await call('list_tabs')).find((tab) => tab.active).tabId
+  await call('navigate', { target, url: homeUrl + 'plan' })
+  const beforeWatch = await call('watch_page', { target })
+  const plan = {
+    target,
+    mode: 'plan',
+    runId: 'check',
+    commands: [
+      { name: 'click', args: { ref: '#submit' }, expect: { ok: { selector: '#statusLine' } } },
+      { name: 'get_text', args: { ref: '#statusLine' }, when: 'ok', as: 'status' }
+    ]
+  }
+  const executed = await call('act', plan)
+  assert.equal(executed.state, 'done', JSON.stringify(executed))
+  assert.deepEqual(executed.data, { status: 'Done' })
+  assert.equal((await call('act', plan)).replayed, true)
+  assert.equal((await call('plan_receipt', { runId: 'check' })).state, 'done')
+  assert.equal((await call('watch_page', { target, since: beforeWatch.cursor })).changed, true)
+  const stopped = await call('act', { ...plan, runId: 'again' })
+  assert.equal(stopped.reason, 'EXPECT_ALREADY_MATCHED')
+  assert.equal(await call('get_text', { target, ref: '#count' }), '1')
+  const b = (await other.call('list_tabs', { identity: 'b' })).find((tab) => tab.active).tabId
+  await call('navigate', { target, url: homeUrl + 'parallel/a' })
+  await other.call('navigate', { identity: 'b', target: b, url: homeUrl + 'parallel/b' })
+  await other.call('release_session', { identity: 'b' })
+  const job = {
+    identities: ['a', 'b'],
+    targets: { a: target, b },
+    runId: 'parallel-check',
+    concurrency: 2,
+    timeoutMs: 4000,
+    commands: plan.commands
+  }
+  const group = await agent.call('parallel', job)
+  assert.equal(group.state, 'done', JSON.stringify(group))
+  assert.deepEqual(
+    group.results.map((row) => row.data.status),
+    job.identities
+  )
+  const replay = await agent.call('parallel', job)
+  assert.ok(replay.replayed && replay.results.every((row) => !('data' in row)))
+  assert.equal(arrivals.length, 2)
+  assert.ok(await call('get_session_status'))
+  assert.equal(await other.call('get_session_status', { identity: 'b' }), null)
+  let payloads
+  if (benchmark) {
+    await call('navigate', { target, url: homeUrl + 'report' })
+    payloads = await benchmark.measure(agent, { identity: 'a', target })
+  }
   await call('release_session')
+  if (benchmark) await benchmark.measureCompact({ identity: 'a', target }, payloads)
   await other.call('acquire_session', { identity: 'a' })
   console.log('PASS')
 } finally {

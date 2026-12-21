@@ -227,3 +227,27 @@
     }
   }
 }
+
+.rec-tab {
+  display: inline-block;
+  color: var(--acc);
+  background: var(--tint);
+  padding: 2px 7px;
+  margin-right: 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rec-tabs {
+  margin: 12px 0;
+}
+.rec-tabs > div {
+  display: flex;
+  align-items: baseline;
+  margin-top: 5px;
+}
+.rec-tabs code {
+  min-width: 0;
+}

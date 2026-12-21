@@ -1,3 +1,6 @@
+import { Button } from './components/ui/button'
+import { Input } from './components/ui/input'
+import { Select } from './Select'
 import { useEffect, useState, useMemo, useRef } from 'react'
 import type { IdentityState } from '../../preload/types'
 import type { Dashboard } from '../../shared/sessions'
@@ -241,22 +244,15 @@ export function Workspace({
           )}
         </h2>
         {!!identities.length && (
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={start}
-            aria-keyshortcuts="Control+n Meta+n"
-          >
+          <Button disabled={busy} onClick={start} aria-keyshortcuts="Control+n Meta+n">
             {'+ ' + t.addIdentity}
-          </button>
+          </Button>
         )}
       </div>
       {!identities.length && (
         <div className="identity-start">
           <p>{t.emptyHint}</p>
-          <button className="primary" onClick={start}>
-            {'+ ' + t.addIdentity}
-          </button>
+          <Button onClick={start}>{'+ ' + t.addIdentity}</Button>
         </div>
       )}
       {adding && (
@@ -282,7 +278,7 @@ export function Workspace({
               <circle cx="10" cy="10" r="7" />
               <path d="M15 15l6 6" />
             </svg>
-            <input
+            <Input
               type="search"
               ref={search}
               placeholder={
@@ -297,46 +293,45 @@ export function Workspace({
             />
             {!query && <kbd>/</kbd>}
           </label>
-          <select
-            aria-label={zh ? '分组' : 'Group'}
+          <Select
             value={activeGroup}
-            onChange={(e) => {
-              setGroup(e.target.value)
+            label={zh ? '分组' : 'Group'}
+            onChange={(next) => {
+              setGroup(next)
               setSelection([])
             }}
-          >
-            <option value="">{zh ? '全部分组' : 'All groups'}</option>
-            {groups.map((g) => (
-              <option key={g} value={g}>
-                {g}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label={zh ? '筛选' : 'Filter'}
+            options={[
+              { value: '', label: zh ? '全部分组' : 'All groups' },
+              ...groups.map((value) => ({ value, label: value }))
+            ]}
+          />
+          <Select
             value={filter}
-            onChange={(e) => {
-              setFilter(e.target.value)
+            label={zh ? '筛选' : 'Filter'}
+            onChange={(next) => {
+              setFilter(next)
               setSelection([])
             }}
-          >
-            <option value="">{zh ? '全部状态' : 'All states'}</option>
-            <option value="pinned">{zh ? '已收藏' : 'Favorites'}</option>
-            <option value="open">{zh ? '已打开' : 'Open'}</option>
-            <option value="active">{zh ? '有控制会话' : 'In session'}</option>
-            <option value="waiting">{zh ? '待接管' : 'Waiting for you'}</option>
-            <option value="expired">{zh ? '需要登录' : 'Sign-in needed'}</option>
-          </select>
-          <select
-            aria-label={zh ? '排序' : 'Sort'}
+            options={[
+              { value: '', label: zh ? '全部状态' : 'All states' },
+              { value: 'pinned', label: zh ? '已收藏' : 'Favorites' },
+              { value: 'open', label: zh ? '已打开' : 'Open' },
+              { value: 'active', label: zh ? '有控制会话' : 'In session' },
+              { value: 'waiting', label: zh ? '待接管' : 'Waiting for you' },
+              { value: 'expired', label: zh ? '需要登录' : 'Sign-in needed' }
+            ]}
+          />
+          <Select
             value={sort}
-            onChange={(e) => setSort(e.target.value)}
-          >
-            <option value="">{zh ? '默认排序' : 'Default order'}</option>
-            <option value="recent">{zh ? '最近使用' : 'Recently used'}</option>
-            <option value="name">{zh ? '名称排序' : 'Name A–Z'}</option>
-            <option value="new">{zh ? '最新添加' : 'Newest first'}</option>
-          </select>
+            label={zh ? '排序' : 'Sort'}
+            onChange={setSort}
+            options={[
+              { value: '', label: zh ? '默认排序' : 'Default order' },
+              { value: 'recent', label: zh ? '最近使用' : 'Recently used' },
+              { value: 'name', label: zh ? '名称排序' : 'Name A–Z' },
+              { value: 'new', label: zh ? '最新添加' : 'Newest first' }
+            ]}
+          />
         </div>
       )}
       {!!visible.length && (

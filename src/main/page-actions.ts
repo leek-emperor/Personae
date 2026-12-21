@@ -5,6 +5,10 @@ import type { WebContents, DownloadItem } from 'electron'
 import { identityManager } from './identity'
 import { watchDialogs, currentDialog, answerDialog, world, type PageWorld } from './page-context'
 import { validateArgs } from '../../packages/personae-mcp/catalog.mjs'
+import { boost } from './background-speed'
+import { runPlan } from './browser-plan'
+import { waitFor } from './page-watch'
+import { watchPage } from './page-stream'
 import { webUrl } from './workspace'
 
 type Args = Record<string, unknown>
@@ -58,7 +62,12 @@ function commandKey(key: string): { key: string; windowsVirtualKeyCode: number; 
 
 // Submit only consecutive, side-effect-free reads in one renderer invocation.
 // Keep checkpoints between chunks and never retry a mutation after navigation.
-async function batch(wc: WebContents, a: Args, guard: Guard): Promise<unknown> {
+async function batch(
+  wc: WebContents,
+  a: Args,
+  guard: Guard,
+  signal: AbortSignal
+): Promise<unknown> {
   validateArgs('act', a)
   const steps: Step[] = (a.commands as (string | Step)[]).map((item) =>
     typeof item === 'string' ? legacy(item) : item
@@ -93,7 +102,7 @@ async function batch(wc: WebContents, a: Args, guard: Guard): Promise<unknown> {
           continue
         }
       }
-      const result = await operate(wc, step.name, args, guard)
+      const result = await operate(wc, step.name, args, guard, signal)
       if (result && typeof result === 'object' && 'snapshotId' in result)
         last = String(result.snapshotId)
       results.push(result)
@@ -145,8 +154,16 @@ async function download(
   }
 }
 
-async function operate(wc: WebContents, name: string, a: Args, guard: Guard): Promise<unknown> {
+async function operate(
+  wc: WebContents,
+  name: string,
+  a: Args,
+  guard: Guard,
+  signal: AbortSignal,
+  pinned?: PageWorld
+): Promise<unknown> {
   guard()
+  if (pinned && !pinned.current) throw Error('DOCUMENT_CHANGED')
   if (name === 'get_url') return wc.getURL()
   if (name === 'get_dialog') return currentDialog(wc) ?? null
   if (name === 'handle_dialog') {
@@ -169,12 +186,15 @@ async function operate(wc: WebContents, name: string, a: Args, guard: Guard): Pr
     await writeFile(a.path, png, { flag: 'wx', mode: 0o600 })
     return { path: a.path }
   }
-  const get = (): Promise<PageWorld> =>
-    world(
+  const get = async (): Promise<PageWorld> => {
+    const ctx = await world(
       wc,
       a.frame as string | undefined,
       ['hover', 'click', 'select', 'fill', 'download_file'].includes(name)
     )
+    if (pinned && !pinned.sameDocument(ctx)) throw Error('DOCUMENT_CHANGED')
+    return ctx
+  }
   if (name === 'eval_js') {
     if (!a.frame) return wc.executeJavaScript(String(a.expression))
     const ctx = await get()
@@ -183,13 +203,15 @@ async function operate(wc: WebContents, name: string, a: Args, guard: Guard): Pr
   }
   if (name === 'press') {
     const { text, ...key } = commandKey(String(a.key))
-    if (a.frame) {
-      const ctx = await get()
-      if (!(await ctx.evaluate('document.hasFocus()')))
-        throw Error('FRAME_NOT_FOCUSED: click or fill the field before sending a key')
+    const ctx = a.frame ? await get() : pinned
+    if (ctx) await ctx.run('prepare_press', { frame: a.frame, watch: a.watch })
+    const verify = (): void => {
+      guard()
+      if (ctx && !ctx.current) throw Error('DOCUMENT_CHANGED')
     }
-    guard()
+    verify()
     await wc.debugger.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text })
+    verify()
     await wc.debugger.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyUp' })
     return { ok: true }
   }
@@ -199,23 +221,11 @@ async function operate(wc: WebContents, name: string, a: Args, guard: Guard): Pr
   )
   if (name === 'frame_snapshot' && !a.frame) throw Error('MISSING_FRAME')
   if (name === 'wait_for') {
-    if (!(a.selector || a.url || a.text)) throw Error('MISSING_CONDITION')
-    const end = Date.now() + timeout
-    do {
+    const verify = (): void => {
       guard()
-      try {
-        if (await (await get()).run(name, a)) return { matched: true }
-      } catch (err) {
-        if (!/context|FRAME_NOT_FOUND|navigat|cannot find frame|no frame with/i.test(String(err)))
-          throw err
-      }
-      await sleep(Math.min(100, Math.max(1, end - Date.now())))
-    } while (Date.now() < end)
-    throw Error(
-      'WAIT_TIMEOUT: condition unmet after ' +
-        timeout +
-        ' ms. Use observe to inspect the page and frame.'
-    )
+      if (pinned && !pinned.current) throw Error('DOCUMENT_CHANGED')
+    }
+    return waitFor(wc, a, verify, signal)
   }
   const ctx = await get()
   guard()
@@ -242,33 +252,65 @@ async function operate(wc: WebContents, name: string, a: Args, guard: Guard): Pr
   return result
 }
 
-export async function pageCommand(name: string, args: Args, guard: Guard): Promise<unknown> {
+export async function pageCommand(
+  name: string,
+  args: Args,
+  guard: Guard,
+  signal: AbortSignal,
+  owner: string
+): Promise<unknown> {
   validateArgs(name, args)
   const wc = identityManager.page(String(args.identity), args.target as string | undefined)
-  await watchDialogs(wc)
-  if (name === 'handle_dialog' || name === 'get_dialog') return operate(wc, name, args, guard)
-  // Chromium suspends the triggering script until the dialog is answered. Free the
-  // lease for handle_dialog and invalidate the suspended batch before its next step.
-  let interrupted = false
+  const restore = boost(wc, signal)
+  try {
+    await watchDialogs(wc)
+    guard()
+    if (name === 'handle_dialog' || name === 'get_dialog')
+      return await operate(wc, name, args, guard, signal)
+    if (name === 'watch_page')
+      return await watchPage(wc, { ...args, scopeKey: owner }, guard, signal)
+    return await executePage(wc, name, args, guard, signal, owner)
+  } finally {
+    restore()
+  }
+}
+
+async function executePage(
+  wc: WebContents,
+  name: string,
+  args: Args,
+  guard: Guard,
+  signal: AbortSignal,
+  owner: string
+): Promise<unknown> {
+  // A native dialog suspends the renderer. Abort the remaining steps before
+  // releasing the lease so a later handle_dialog cannot resume a stale plan.
+  const dialog = new AbortController()
+  const active = AbortSignal.any([dialog.signal, signal])
   const check = (): void => {
     guard()
-    if (interrupted) throw Error('DIALOG_INTERRUPTED')
+    active.throwIfAborted()
   }
-  let signal: (result: unknown) => void
-  const opened = new Promise<unknown>((resolve) => {
-    signal = resolve
+  let opened!: (result: unknown) => void
+  const prompt = new Promise<unknown>((resolve) => {
+    opened = resolve
   })
   const listener = (_event: Electron.Event, event: string): void => {
     if (event !== 'Page.javascriptDialogOpening') return
-    interrupted = true
-    signal({ interrupted: true, dialog: currentDialog(wc) })
+    dialog.abort(Error('DIALOG_INTERRUPTED'))
+    opened({ interrupted: true, dialog: currentDialog(wc) })
   }
   const dbg = wc.debugger
   dbg.on('message', listener)
   try {
+    if (name === 'act' && args.mode === 'plan') {
+      return await runPlan(wc, args, owner, check, active, (op, input, verify, pinned) =>
+        operate(wc, op, input, verify, active, pinned)
+      )
+    }
     return await Promise.race([
-      opened,
-      name === 'act' ? batch(wc, args, check) : operate(wc, name, args, check)
+      prompt,
+      name === 'act' ? batch(wc, args, check, active) : operate(wc, name, args, check, active)
     ])
   } finally {
     dbg.off('message', listener)

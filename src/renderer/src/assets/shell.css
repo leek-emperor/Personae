@@ -1,12 +1,15 @@
+#root {
+  padding-top: 42px;
+}
 .shell {
   display: grid;
   grid-template-columns: 208px minmax(0, 1fr);
-  min-height: 100vh;
+  min-height: calc(100vh - 42px);
 }
 .rail {
   position: sticky;
-  top: 0;
-  height: 100vh;
+  top: 42px;
+  height: calc(100vh - 42px);
   display: flex;
   flex-direction: column;
   background: var(--bg-2);
@@ -36,7 +39,7 @@
 }
 .rail .launch {
   background: var(--panel);
-  font-size: 12.5px;
+  font-size: var(--text-small);
   color: var(--dim);
   padding: 7px 9px;
   gap: 9px;
@@ -99,12 +102,12 @@
   font: 11px var(--mono);
 }
 .session-rail p {
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1.7;
 }
 .rail .session-rail button {
   text-align: left;
-  font-size: 13px;
+  font-size: var(--text-body);
   padding: 8px 11px;
 }
 .session-rail small {
@@ -134,7 +137,7 @@
   padding-top: 10px;
 }
 .rail footer button {
-  font-size: 12.5px;
+  font-size: var(--text-small);
   padding: 10px;
 }
 .rail footer .bridge {
@@ -196,7 +199,7 @@
 .page-top p,
 .intro p,
 .setup p {
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--dim);
   margin-top: 6px;
 }
@@ -231,7 +234,7 @@
   border: 1px solid var(--line-strong);
   box-shadow: 0 6px 24px #0002;
   border-radius: 10px;
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--warn);
   overflow-wrap: anywhere;
 }
@@ -330,7 +333,7 @@
 }
 .setup small {
   gap: 3px;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 .setup p {
   color: var(--fg-2);
@@ -355,7 +358,7 @@
   border-radius: 10px;
   background: var(--bg);
   margin-bottom: 14px;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 .verification svg {
   flex: none;
@@ -378,7 +381,7 @@
 }
 .setup dt {
   color: var(--dim);
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .setup dd {
   margin: 0;
@@ -399,7 +402,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--text-body);
   cursor: pointer;
 }
 .history-scroll {
@@ -411,7 +414,7 @@
   width: 100%;
   text-align: left;
   border-spacing: 0;
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .history-scroll :is(td, th) {
   border-bottom: 1px solid var(--line);
@@ -424,7 +427,7 @@
   top: 0;
   font-weight: 550;
   color: var(--dim);
-  font-size: 12px;
+  font-size: var(--text-small);
   background: var(--panel-2);
 }
 .history-scroll td:is(:first-child, :nth-child(5)) {
@@ -519,7 +522,7 @@
   height: 28px;
   gap: 6px;
   padding: 0 9px;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--dim);
   border-radius: 5px;
   white-space: nowrap;

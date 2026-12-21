@@ -6,7 +6,14 @@ import { readFileSync, existsSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
-import { catalog, validateArgs } from './catalog.mjs'
+import {
+  catalog,
+  validateArgs,
+  collectArgs,
+  planNames,
+  planLimits,
+  parallelLimits
+} from './catalog.mjs'
 export { catalog }
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -96,8 +103,18 @@ function readBridge() {
 }
 
 const guide = {
+  parallel:
+    'Check doctor.capabilities.parallel=1. Try {"identities":["work","team"],"runId":"daily-1","commands":[{"name":"get_text","args":{"ref":"h1"},"as":"title"}]}. Use open IDs. Supply targets by ID for multiple tabs, interactions or pagination. Use a fresh runId. No snapshot refs. A templateId loads a saved query from identities[0] for same-origin pages. Check each result. Use parallel_status or parallel_cancel with the same client and runId. Optionally pass identities to cancel only a subset.',
+  plan: 'Check doctor.capabilities.plan first. Call act with mode "plan", identity ID, target tabId, unique runId and commands. Reads need as. Attach expect:{ok:{selector:"#ready"}} to a trigger and immediately follow with {name:"get_text",when:"ok",args:{ref:"#status"},as:"status"}. Require a fresh, unique match. Inspect state and unverified steps. Use plan_receipt after interruption. Never replay uncertain writes.',
+  collect:
+    'In plan mode use {name:"collect",as:"review",args:{rows:"tr[data-id]",key:"data-id",where:{field:"data-state",equals:"review"},reduce:"countDistinct"}}. Counts visible DOM rows by unique key. For pages:{next,cursor,end,max}, supply version and total selectors (stable dataset version and unfiltered distinct count). Numeric cursors start at 1. Partial results are not totals.',
+  queries:
+    'Save read-only commands with save_query for this identity and origin. Only collect.where.equals may use "{{param}}". Run act in plan mode with templateId and params instead of commands. Do not persist secrets. Inspect list_queries or delete_query.',
+  watch:
+    'Use watch_page with the stable identity and target. Pass cursor back as since for changes. visual:true requests a JPEG. A stale cursor requires rechecking the target.',
+
   start:
-    'list_identities → open_identity → snapshot → click/fill → release_session. Use identity IDs. Optional target is a tab or popup ID. Never use the title to infer identity.',
+    'doctor → list_identities → open_identity if closed → list_tabs → act → release_session. Pin the authorized identity ID and target tabId. Batch known steps. Use load_skill with section "personae" for setup.',
   snapshot:
     'Pass snapshotId with @eN. Use since for a diff. On stale references, re-observe and check the intended target before acting.',
   act: 'Use commands as [{"name":"wait_for","args":{"selector":"main"}},{"name":"get_text","args":{"ref":"main"}}]. Identity and target belong to the outer call. Use page actions only, without nested batches, files, or eval. Legacy strings need raw permission and support snapshot -i, click REF, fill REF VALUE, press KEY, open URL, get url and get text REF. Check state before retrying any failed batch.',
@@ -109,6 +126,16 @@ const guide = {
 
 function loadSkill(section = '') {
   const q = section.trim().toLowerCase()
+  if (q === 'personae') return readFileSync(join(here, 'skills', 'personae', 'SKILL.md'), 'utf8')
+  if (q === 'collect') return { guide: guide.collect, args: collectArgs }
+  if (q === 'plan') return { guide: guide.plan, commands: planNames }
+  if (q === 'parallel') {
+    // Reveal the full group together so a caller can cancel an active request.
+    const tools = catalog
+      .filter((t) => t.name === 'parallel' || t.name.startsWith('parallel_'))
+      .map((t) => ({ name: t.name, ...t.inputSchema }))
+    return { guide: guide.parallel, tools }
+  }
   const exact = Object.hasOwn(guide, q) || catalog.some((t) => t.name === q)
   const entries = Object.entries(guide).filter(
     ([name, hint]) =>
@@ -119,7 +146,11 @@ function loadSkill(section = '') {
       (t) => q && ((exact ? t.name === q : t.name.includes(q)) || t.group.toLowerCase() === q)
     )
     .map((t) => ({ name: t.name, ...t.inputSchema }))
-  return { sections: Object.keys(guide), guide: Object.fromEntries(entries), tools }
+  return {
+    sections: [...Object.keys(guide), 'personae'],
+    guide: Object.fromEntries(entries),
+    tools
+  }
 }
 
 // A dedicated loopback connection never sends the discovery token via a proxy.
@@ -169,11 +200,13 @@ async function doctor(signal) {
   const started = performance.now()
   const desktop = await bridgeRequest(undefined, signal)
   if (typeof desktop.version !== 'string') throw new Error('INVALID_BRIDGE')
+  const { commands, ...capabilities } = desktop.capabilities ?? {}
   return {
     connected: true,
     clientVersion: version,
     desktopVersion: desktop.version,
-    commands: catalog.length,
+    capabilities,
+    commands: commands?.length ?? catalog.length,
     latencyMs: Math.round(performance.now() - started),
     next:
       version === desktop.version
@@ -185,16 +218,23 @@ async function doctor(signal) {
 async function scoped(clientName, identity, work, options = {}) {
   // A new owner prevents accidentally releasing an existing caller's lease.
   const owner = createClient({ clientName })
-  const { waitMs, ttlMs } = options
-  const lease = await owner.call('acquire_session', {
-    identity,
-    ...(waitMs !== undefined ? { waitMs } : {}),
-    ...(ttlMs !== undefined ? { ttlMs } : {})
-  })
-  identity = lease.identity
+  const { waitMs, ttlMs, signal } = options
+  let acquired = false
   let active = true
   let result
   try {
+    const lease = await owner.call(
+      'acquire_session',
+      {
+        identity,
+        ...(waitMs !== undefined ? { waitMs } : {}),
+        ...(ttlMs !== undefined ? { ttlMs } : {})
+      },
+      { signal }
+    )
+    acquired = true
+    identity = lease.identity
+    signal?.throwIfAborted()
     const call = async (name, args = {}, config) => {
       if (!active) throw Error('SESSION_ENDED')
       if (
@@ -202,16 +242,38 @@ async function scoped(clientName, identity, work, options = {}) {
         Object.hasOwn(args, 'identity')
       )
         throw Error('INVALID_ARGUMENT: session control and identity belong to withSession')
-      return owner.call(name, { ...args, identity }, config)
+      const requestSignal =
+        signal && config?.signal
+          ? AbortSignal.any([signal, config.signal])
+          : (signal ?? config?.signal)
+      return owner.call(name, { ...args, identity }, { signal: requestSignal })
     }
     result = await work({
       identity,
       call,
+      // A receipt belongs to this owner, even after cancellation or release.
+      receipt: (runId, options) => owner.call('plan_receipt', { identity, runId }, options),
+      async *watch({ target, visual = false, timeoutMs = 5000, signal, limit = 60 }) {
+        if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
+          throw Error('INVALID_WATCH_LIMIT')
+        let since
+        for (let i = 0; i < limit; i++) {
+          const update = await call(
+            'watch_page',
+            { target, visual, timeoutMs, ...(since ? { since } : {}) },
+            { signal }
+          )
+          since = update.cursor
+          if (update.changed) yield update
+        }
+      },
       batch: (commands, scope = {}) => call('act', { ...scope, commands })
     })
   } catch (err) {
     active = false
-    // Preserve the original failure if a user intervention prevented release.
+    // A cancelled response can race a grant. Only this dedicated owner can
+    // release it. Preserve the original failure if cleanup fails.
+    if (!signal?.aborted && !acquired) throw err
     await owner.call('release_session', { identity }).catch(() => {})
     throw err
   }
@@ -227,6 +289,15 @@ async function scoped(clientName, identity, work, options = {}) {
   return result
 }
 
+// A parallel request can outlive a single plan while later identities wait for a slot.
+function requestTimeout(name, args) {
+  if (name === 'doctor') return 4000
+  if (name !== 'parallel') return 120000
+  const slots = args.concurrency ?? parallelLimits.defaultConcurrency
+  const waves = Math.ceil(args.identities.length / slots)
+  return Math.max(120000, waves * (args.timeoutMs ?? planLimits.timeoutMs) + 30000)
+}
+
 /** Use one client per independent task. Calls never retry failed mutations. */
 export function createClient({ clientId = randomUUID(), clientName = 'Personae SDK' } = {}) {
   if (typeof clientId !== 'string' || !clientId.trim() || clientId.length > 160)
@@ -238,7 +309,8 @@ export function createClient({ clientId = randomUUID(), clientName = 'Personae S
       try {
         validateArgs(name, args)
         if (name === 'load_skill') return loadSkill(args.section)
-        const signal = options.signal ?? AbortSignal.timeout(name === 'doctor' ? 4000 : 120000)
+        const limit = AbortSignal.timeout(requestTimeout(name, args))
+        const signal = options.signal ? AbortSignal.any([limit, options.signal]) : limit
         if (name === 'doctor') return await doctor(signal)
         return await bridgeRequest(JSON.stringify({ name, args, clientId, clientName }), signal)
       } catch (err) {
