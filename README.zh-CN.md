@@ -1,5 +1,9 @@
 # Personae 0.4
 
+**[下载最新版](https://github.com/leek-emperor/Personae/releases/latest)** · [macOS Apple Silicon (.dmg)](https://github.com/leek-emperor/Personae/releases/latest/download/Personae-mac-arm64.dmg) · [Windows x64 (.exe)](https://github.com/leek-emperor/Personae/releases/latest/download/Personae-windows-x64-setup.exe)
+
+macOS 安装包采用临时签名，未经 Apple 公证。Windows 安装包未签名。
+
 [English](README.md) · [接入手册](packages/personae-mcp/README.md) · [Agent Skill](packages/personae-mcp/skills/personae/SKILL.md) · [自动化提速方案](docs/browser-plan.md) · [录制指南](docs/recording.md) · [自托管中继](scripts/remote/README.md) · [0.3 验收记录](docs/v0.3.md)
 
 身份默认在主窗口内打开。通过顶栏切换身份，选择「独立窗口」拆出，再用「移回主窗口」恢复内嵌。页面和表单会保留。录制过程中可跨标签页操作，点击「返回录制」检查步骤。
@@ -66,20 +70,11 @@ pnpm icons
 
 ## 发布
 
-两个工作流都**只能手动触发**（`workflow_dispatch`），不会因为 push 或打 tag 自动跑。
+在 [Build & Release](https://github.com/leek-emperor/Personae/actions/workflows/release.yml) 选择分支并运行。默认同时打包 macOS Apple Silicon 和 Windows x64，两个安装包齐全后发布为 Latest。单平台或关闭发布时，只在 Actions 中保留安装包。草稿和预发布不会替换 Latest。已经发布的版本不会被覆盖。
 
-到 GitHub 的 **Actions** 页面选择工作流 → **Run workflow**：
+也可以从 `release/vX.Y.Z` 分支推送以 `release: ` 开头的提交触发发布，版本必须与 `package.json` 一致。普通分支和标签推送不会触发打包。
 
-| 工作流              | 用途                        | 参数                                                                                |
-| ------------------- | --------------------------- | ----------------------------------------------------------------------------------- |
-| **Build & Release** | macOS + Windows 打包并创建 Release | 版本号（可留空）、平台（all / macos / windows）、是否建 Release、是否预发布 |
-| **Check**           | lint + typecheck + 打包冒烟 | 是否跑打包                                                                          |
-
-Release 以**草稿**形式创建，确认产物无误后再手动点 Publish。若 tag 已存在，会往已有 Release 追加文件（`--clobber` 覆盖同名），重跑不会直接失败。
-
-发布不走 electron-builder 自带的 publish（`electron-builder.yml` 里 `publish: null`），而是由一个汇总 job 用 `gh release upload` 统一上传。原因是三个平台并发时各自去创建同一个 Release 会互相覆盖。
-
-CI 上 macOS 产物同样是 adhoc 签名。要正式签名，在仓库 Secrets 里配 `CSC_LINK` / `CSC_KEY_PASSWORD`，并把 `electron-builder.yml` 的 `notarize` 改为 `true`。
+[Check](https://github.com/leek-emperor/Personae/actions/workflows/check.yml) 独立执行代码检查和测试。需要发布 MCP 包时再手动勾选 `publish_mcp`，并配置 `NPM_TOKEN`。
 
 ## License
 
