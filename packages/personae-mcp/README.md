@@ -1,5 +1,7 @@
 # Personae · MCP, CLI and SDK
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-leek-emperor-personae-c13fe7f0/badge.svg)](https://www.tensorblock.co/mcp/servers/github-leek-emperor-personae-c13fe7f0)
+
 All three clients use one command catalog and one local desktop connection. Install and start [Personae](https://github.com/leek-emperor/Personae) v0.3 or newer, then create a browser identity. The npm client needs Node 20+. The app also bundles its own MCP runtime.
 
 ## MCP
