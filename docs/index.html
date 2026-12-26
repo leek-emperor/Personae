@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Run a workflow as seller, buyer and support with your coding agent. A local, open-source browser for testing multi-user apps.">
+<title>Personae · One agent. Many roles.</title>
+<style>
+:root{color-scheme:light dark;--paper:#f8f9fa;--ink:#172321;--quiet:#526260;--line:#d6deda;--accent:#146b56;--panel:white}
+@media(prefers-color-scheme:dark){:root{--paper:#141917;--ink:#f5f7f6;--quiet:#b7c3c0;--line:#364540;--accent:#8fd4b7;--panel:#1e2824}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main,nav,footer{width:min(1320px,90vw);margin:auto}
+nav,footer,.links,.logo{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+nav,footer{justify-content:space-between;padding:25px 0;border-bottom:1px solid var(--line)}
+a,button{color:inherit;text-underline-offset:.25em}
+button{border:0;padding:0;background:none;cursor:pointer;font:inherit}
+a:hover,button:hover{color:var(--accent)}
+.logo{gap:10px;font-size:22px;letter-spacing:-.05em;font-weight:720}
+.hero{display:grid;grid-template-columns:40fr 60fr;gap:4.5vw;align-items:center;margin:8vw 0}
+h1{font-size:clamp(44px,5.55vw,86px);line-height:1.03;letter-spacing:-.065em;margin:20px 0 25px}
+h1 span{display:block}
+:lang(zh) h1{line-height:1.16;letter-spacing:-.045em;font-size:clamp(40px,5vw,78px)}
+p{color:var(--quiet);margin:0 0 20px}
+.hero p{font-size:clamp(17px,1.35vw,21px);max-width:41ch}
+small{font:600 13px/1.5 ui-monospace,monospace;color:var(--accent)}
+.cta{display:inline-flex;align-items:center;padding:12px 22px;background:var(--ink);color:var(--paper);border-radius:8px;text-decoration:none;font-weight:620}
+.cta:hover{color:var(--paper);opacity:.86}
+figure{margin:0}
+video{display:block;width:100%;border:1px solid var(--line);border-radius:13px;background:white;box-shadow:0 16px 45px #16373215}
+figcaption{color:var(--quiet);font-size:14px;margin-top:16px;text-align:center}
+section{border-top:1px solid var(--line);padding:36px 0;display:grid;gap:5vw;grid-template-columns:repeat(3,1fr)}
+h2{font-size:23px;line-height:1.25;letter-spacing:-.035em;margin:10px 0}
+footer{border-top:1px solid var(--line);border-bottom:none;font-size:14px;color:var(--quiet)}
+@media(max-width:860px){.hero,section{grid-template-columns:1fr;gap:30px}.hero{margin:48px 0}nav,footer,.links{gap:16px}h1{font-size:clamp(46px,9vw,70px)}.hero p{max-width:48ch}section{gap:12px}}
+</style>
+</head>
+<body>
+<nav>
+  <div class="logo"><svg width="30" height="28" viewBox="0 0 30 28" fill="currentColor" aria-hidden="true"><rect y="3" width="21" height="6" rx="2"/><rect x="4" y="11" width="21" height="6" rx="2" opacity=".75"/><rect x="8" y="19" width="21" height="6" rx="2" opacity=".5"/></svg>Personae</div>
+  <div class="links"><a href="https://github.com/leek-emperor/Personae/tree/v0.5">GitHub ↗</a><button id="lang" data-zh="English">中文</button></div>
+</nav>
+<main>
+<div class="hero">
+<div>
+<small data-zh="0.5 开发预览　/　MIT 开源">0.5 PREVIEW &nbsp; / &nbsp; MIT LICENSE</small>
+<h1><span data-zh="一个 Agent，">One agent.</span><span data-zh="多个角色。">Many roles.</span></h1>
+<p data-zh="客服点了「退款」，买家就一定收到了吗？让 Codex 或 Claude Code 在三个独立身份里跑完订单流程，亲自核对最后一步。">Support approved the refund. Did the buyer actually get it? Give Codex or Claude Code three separate browser identities to check the whole order.</p>
+<div class="links"><a class="cta" href="https://github.com/leek-emperor/Personae/tree/v0.5#quick-start" data-zh="体验 0.5 源码版">Try 0.5 from source</a><a href="https://github.com/leek-emperor/Personae/releases/latest" data-zh="下载稳定版">Stable release</a></div>
+</div>
+<figure>
+<video aria-label="Personae demo" controls playsinline muted preload="none" poster="scenarios.webp" src="scenarios.mp4"></video>
+<figcaption data-zh="13 秒实录 · 本地模拟订单，先正常退款，再模拟未到账。">13 seconds · Local demo with a successful refund and a missing credit.</figcaption>
+</figure>
+</div>
+<section>
+<article><small>01 / SELLER</small><h2 data-zh="商家上架并发货">List and ship</h2><p data-zh="商家发布商品。买家下单后，商家再从自己的页面发货。">The seller lists a speaker and ships it after the buyer places an order.</p></article>
+<article><small>02 / SUPPORT</small><h2 data-zh="客服核对订单号">Match the order</h2><p data-zh="买家发起退款。客服接收流程中传递的订单号，核对后批准。">The buyer requests a refund. Support checks the order number passed between roles and approves it.</p></article>
+<article><small>03 / BUYER</small><h2 data-zh="买家确认到账">Verify the credit</h2><p data-zh="回到买家页面验证结果。失败时从时间线打开对应截图，导出验收报告。">Check the result in the buyer’s account. Review the failing step in the timeline and export the evidence.</p></article>
+</section>
+</main>
+<footer><span>Personae · macOS Apple Silicon / Windows x64</span><div class="links"><a href="https://github.com/leek-emperor/Personae/blob/v0.5/packages/personae-mcp/README.md">MCP · CLI · SDK</a><a href="https://github.com/leek-emperor/Personae/releases/latest/download/Personae-mac-arm64.dmg">macOS ↓</a><a href="https://github.com/leek-emperor/Personae/releases/latest/download/Personae-windows-x64-setup.exe">Windows ↓</a></div></footer>
+<script>
+const labels=[...document.querySelectorAll('[data-zh]')]
+function toggle(){document.documentElement.lang=document.documentElement.lang==='zh'?'en':'zh';for(const node of labels){const text=node.textContent;node.textContent=node.dataset.zh;node.dataset.zh=text}}
+document.querySelector('#lang').onclick=toggle
+if(navigator.language.startsWith('zh'))toggle()
+</script>
+</body>
+</html>

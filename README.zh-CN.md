@@ -1,4 +1,12 @@
-# Personae 0.4
+# Personae 0.5 · 一个 Agent，多个角色
+
+客服批准了退款，买家真的收到钱了吗？让 Codex 或 Claude Code 在不同浏览器身份间传递订单号，分别验证每一端的结果。Personae 在本机执行，支持查看现场、暂停和接管。
+
+[观看 13 秒实录](docs/scenarios.mp4) · [场景指南](docs/scenarios.md) · [MCP、CLI 与 SDK](packages/personae-mcp/README.md)
+
+![商家、买家与客服协作完成一笔退款](docs/scenarios.webp)
+
+**这是 v0.5 开发分支。** 下方下载指向最新正式版。体验新功能请运行本分支源码。
 
 **[下载最新版](https://github.com/leek-emperor/Personae/releases/latest)** · [macOS Apple Silicon (.dmg)](https://github.com/leek-emperor/Personae/releases/latest/download/Personae-mac-arm64.dmg) · [Windows x64 (.exe)](https://github.com/leek-emperor/Personae/releases/latest/download/Personae-windows-x64-setup.exe)
 
@@ -11,6 +19,8 @@ macOS 安装包采用临时签名，未经 Apple 公证。Windows 安装包未�
 ![工作台和外观设置](docs/workspace.webp)
 
 ## 从源码开始
+
+运行后选择「体验多角色演示」→「运行演示」。商家、买家、客服使用临时身份操作本地虚拟订单，无需注册、模型或 API Key。「模拟故障」会在买家验收时发现退款未到账。试用后，可在「多角色场景」中新建场景并录制自己的流程。
 
 使用 Node 22+、pnpm 和图形桌面。执行 pnpm install、pnpm dev。添加身份并登录网站。在「连接与配置」选择 Codex、Claude Code、Dsh、pi 或 OpenCode，点击一键配置。保持 Personae 运行，重启所选客户端，复制验证提示词到新会话。配置完成后无需在 Personae 中填写模型密钥。分支开发期间优先用仓库内的客户端，已发布的旧版 npm 包不兼容新版桥接。
 
