@@ -50,9 +50,9 @@ async function handle({ id, method, params }) {
           serverInfo: { name: 'personae', version },
           instructions:
             (compact
-              ? 'Call load_skill with section "parallel" for multi-identity tools or an exact tool name to reveal it. '
+              ? 'Call load_skill with section "scenario" for role handoffs, "parallel" for replicas or an exact tool name to reveal it. '
               : '') +
-            'Run doctor once, then list_identities. Pin identity and target. Use act for one identity or parallel for the same plan across open identities. Pair @eN with snapshotId. Release sessions. For help use load_skill with section "personae".'
+            'Run doctor once, then list_identities. Pin identity and target. Use act for one identity, parallel for one shared plan, run_scenario for different roles. Pair @eN with snapshotId. Release sessions. For help use load_skill with section "personae".'
         }
       })
     }

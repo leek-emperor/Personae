@@ -3,6 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentInfo, IdentityState, McpSetupInfo } from '../../preload/types'
 import { DICTS, detectLang, saveLang, type Lang } from './i18n'
 import { Workspace } from './Workspace'
+import type { Scenario } from '../../shared/scenario'
+import { LiveView, type LiveSelection } from './LiveView'
+import { ScenarioEditor, TeachingStatus } from './ScenarioEditor'
 import { Activity } from './Activity'
 import { useDashboard } from './useDashboard'
 import { QuickOpen } from './QuickOpen'
@@ -17,6 +20,8 @@ function App(): React.JSX.Element {
   const [info, setInfo] = useState<AgentInfo | null>(null)
   const [mcp, setMcp] = useState<McpSetupInfo | null>(null)
   const [view, setView] = useState<Pane>('workspace')
+  const [editor, setEditor] = useState<{ scenario?: Scenario }>()
+  const [selection, setSelection] = useState<LiveSelection>()
   const [quick, setQuick] = useState(false)
   const [lang, setLang] = useState<Lang>(detectLang)
   const [popup, setPopup] = useState<boolean | null>(null)
@@ -29,6 +34,7 @@ function App(): React.JSX.Element {
   const names = {
     workspace: zh ? '工作台' : 'Workspace',
     activity: zh ? '操作记录' : 'Activity',
+    live: zh ? '多角色场景' : 'Scenarios',
     connect: zh ? '连接与配置' : 'Connections'
   }
   const jump = useCallback((next: Pane, id?: string) => {
@@ -124,9 +130,10 @@ function App(): React.JSX.Element {
         e.preventDefault()
         setQuick(true)
       }
-      if (/^[123]$/.test(e.key)) {
+      const pane = panes[Number(e.key) - 1]
+      if (pane) {
         e.preventDefault()
-        jump(panes[Number(e.key) - 1])
+        jump(pane)
       }
     }
     window.addEventListener('keydown', keydown)
@@ -215,6 +222,7 @@ function App(): React.JSX.Element {
             </button>
           ))}
         </section>
+        <TeachingStatus zh={zh} onReview={() => setEditor({})} />
         <footer>
           <button
             className="quiet"
@@ -260,13 +268,17 @@ function App(): React.JSX.Element {
                 ? zh
                   ? `已打开 ${open} 个身份 · ${sessions.length} 个控制会话`
                   : `${open} open · ${sessions.length} session${sessions.length === 1 ? '' : 's'}`
-                : view === 'activity'
+                : view === 'live'
                   ? zh
-                    ? '仅保留本次运行的最近 300 条操作，不含输入和页面内容。'
-                    : 'Up to 300 recent actions in memory. Inputs and page content stay out of this log.'
-                  : zh
-                    ? '选择要连接的 Agent，授权它使用本机浏览器。'
-                    : 'Connect an agent to your local browser.'}
+                    ? '让多个身份接力完成任务，实时查看各角色的页面和验收结果。'
+                    : 'Run a workflow across identities and review each role’s actions.'
+                  : view === 'activity'
+                    ? zh
+                      ? '仅保留本次运行的最近 300 条操作，不含输入和页面内容。'
+                      : 'Up to 300 recent actions in memory. Inputs and page content stay out of this log.'
+                    : zh
+                      ? '选择要连接的 Agent，授权它使用本机浏览器。'
+                      : 'Connect an agent to your local browser.'}
             </p>
           </div>
           <div className="utilities">
@@ -327,6 +339,15 @@ function App(): React.JSX.Element {
                         : 'Enter a name and website, then open it to sign in. Each identity keeps its own sign-in.'}
                     </p>
                   </div>
+                  <button
+                    onClick={() => {
+                      setSelection({ type: 'scenario' })
+                      jump('live')
+                    }}
+                  >
+                    <Icon name="live" />
+                    {zh ? '体验多角色演示' : 'Try the demo'}
+                  </button>
                   <button onClick={() => jump('connect')}>
                     {zh ? '接入 Agent' : 'Connect an agent'}
                     <Icon name="arrow" />
@@ -340,6 +361,17 @@ function App(): React.JSX.Element {
                 refresh={refresh}
               />
             </div>
+            {view === 'live' && (
+              <div className="pane">
+                <LiveView
+                  zh={zh}
+                  identities={identities}
+                  selection={selection}
+                  select={setSelection}
+                  edit={(scenario) => setEditor({ scenario })}
+                />
+              </div>
+            )}
             {view === 'activity' && (
               <div className="pane">
                 <Activity
@@ -362,6 +394,18 @@ function App(): React.JSX.Element {
           </>
         )}
       </main>
+      {editor && (
+        <ScenarioEditor
+          zh={zh}
+          identities={identities ?? []}
+          scenario={editor.scenario}
+          onSave={(scenario) => {
+            setSelection({ type: 'scenario', name: scenario.name })
+            jump('live')
+          }}
+          onClose={() => setEditor(undefined)}
+        />
+      )}
       {quick && (
         <QuickOpen
           close={() => setQuick(false)}

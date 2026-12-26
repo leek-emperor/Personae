@@ -20,6 +20,7 @@ export interface Skill {
   startUrl: string
   steps: RecordedStep[]
 }
+export type SkillRevision = { savedAt: number; skill: Skill }
 export interface SkillSummary {
   skillId: string
   title: string

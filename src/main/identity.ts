@@ -161,7 +161,15 @@ class IdentityManager {
     const pending = this.writing.then(async () => {
       await mkdir(dirname(this.storePath), { recursive: true })
       const tmp = this.storePath + '.tmp'
-      await writeFile(tmp, JSON.stringify([...this.identities.values()], null, 2), { mode: 0o600 })
+      await writeFile(
+        tmp,
+        JSON.stringify(
+          [...this.identities.values()].filter((it) => !this.temporary.has(it.id)),
+          null,
+          2
+        ),
+        { mode: 0o600 }
+      )
       await rename(tmp, this.storePath)
     })
     this.writing = pending.catch((err) => console.error('[identity] save failed', err))
@@ -182,7 +190,17 @@ class IdentityManager {
     }
   }
 
+  private temporary = new Set<string>()
+
+  addDemo(name: string, homeUrl: string): string {
+    const id = 'demo-' + crypto.randomUUID()
+    this.temporary.add(id)
+    this.identities.set(id, { id, name, group: 'Demo', homeUrl, createdAt: Date.now() })
+    return id
+  }
+
   partitionOf(id: string): string {
+    if (this.temporary.has(id)) return id
     return `persist:identity_${id}`
   }
 
@@ -351,6 +369,7 @@ class IdentityManager {
   async remove(id: string): Promise<void> {
     this.closeWindow(id)
     this.identities.delete(id)
+    this.temporary.delete(id)
     await this.persist()
     this.emit()
     // 身份色按列表序号取，删掉靠前的一个会让后面所有身份的颜色前移。
@@ -566,12 +585,16 @@ class IdentityManager {
         : join(__dirname, '../renderer/chrome.html')
 
     try {
-      await Promise.all([
+      const loading = Promise.all([
         chromeHtml.startsWith('http')
           ? chrome.webContents.loadURL(chromeHtml)
           : chrome.webContents.loadFile(chromeHtml),
         workspace.create(homeUrl)
       ])
+      // Chromium needs a nonzero initial viewport before the first document
+      // loads. Return focus in the same tick so the demo never covers the workspace.
+      if (this.temporary.has(id) && this.active === id) this.showDashboard()
+      await loading
     } catch (error) {
       if (this.hosts.get(id) === host) this.closeWindow(id)
       throw error

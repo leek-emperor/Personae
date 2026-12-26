@@ -16,13 +16,19 @@ import {
   markdown,
   readSkill,
   removeSkill,
-  saveSkill
+  saveSkill,
+  skillHistory
 } from './skill-library'
 import type { RecordedStep, ReplayResult, Skill } from '../shared/recording'
 
+export type GroupObserver = {
+  sameTurn: () => boolean
+  onStep: (skill: Skill) => void
+  onEnd: (reason: string) => void
+}
 const captures = new Map<
   string,
-  { skill: Skill; stop: () => void; active: boolean; reason: string }
+  { group?: GroupObserver; skill: Skill; stop: () => void; active: boolean; reason: string }
 >()
 const running = new Map<string, { step: number; total: number; controller: AbortController }>()
 let notifyEnd: ((id: string) => void) | undefined
@@ -57,7 +63,7 @@ function observeTabs(id: string, update: () => void): void {
   observers.set(id, update)
 }
 
-async function start(id: string): Promise<void> {
+export async function startRecording(id: string, group?: GroupObserver): Promise<void> {
   if (captures.has(id) || running.has(id)) throw Error('RECORDER_BUSY')
   const root = identityManager.page(id)
   const skill: Skill = {
@@ -73,7 +79,7 @@ async function start(id: string): Promise<void> {
   ])
   const initial = new Set(identityManager.recordingPages(id).map((t) => t.page.id))
   let fields = 0
-  const capture = { skill, active: true, reason: '', stop: () => finish('') }
+  const capture = { group, skill, active: true, reason: '', stop: () => finish('') }
   function finish(reason: string): void {
     if (!capture.active) return
     capture.active = false
@@ -84,6 +90,7 @@ async function start(id: string): Promise<void> {
     for (const release of cleanup.values()) release()
     cleanup.clear()
     notifyEnd?.(id)
+    if (reason) group?.onEnd(reason)
   }
 
   async function observe({ page, opener, popup }: CaptureTarget): Promise<void> {
@@ -102,6 +109,7 @@ async function start(id: string): Promise<void> {
         const prev = skill.steps.at(-1)
         if (
           (step.action === 'fill' || step.action === 'manual' || step.action === 'select') &&
+          (!group || group.sameTurn()) &&
           prev &&
           prev.tab === step.tab &&
           prev.origin === step.origin &&
@@ -111,6 +119,7 @@ async function start(id: string): Promise<void> {
           return
         if (step.action === 'fill' || step.action === 'select') step.param = 'field' + ++fields
         skill.steps.push(cleanStep(step))
+        group?.onStep(skill)
         if (skill.steps.length >= 100) finish('LIMIT')
       } catch {
         finish('UNSUPPORTED_STEP')
@@ -159,9 +168,22 @@ async function start(id: string): Promise<void> {
   }
 }
 
+export function finishGroupRecording(id: string, group: GroupObserver): void {
+  const capture = captures.get(id)
+  if (!capture || capture.group !== group) return
+  capture.stop()
+  captures.delete(id)
+}
+
 // Save only page identifiers, never WebContents or parameters. Existing tabs are
 // excluded from child matching, even if they have the same origin and opener.
-type Bindings = { skill: string; pages: Map<number, number>; initial: Set<number> }
+type Bindings = {
+  scenarioRunId?: string
+  next?: number
+  skill: string
+  pages: Map<number, number>
+  initial: Set<number>
+}
 const resumes = new Map<string, Bindings>()
 type ReplayTab = { page: WebContents; verify?: () => void }
 
@@ -394,11 +416,20 @@ async function replay(
     const skill = await readSkill(args.skillId)
     const page = identityManager.page(id)
     const from = Number(args.from ?? 1)
+    if (
+      from === 1 &&
+      args.scenarioTarget &&
+      page !== identityManager.page(id, String(args.scenarioTarget))
+    )
+      throw Error('TAB_CHANGED')
+    const scenarioRunId = args.scenarioRunId as string | undefined
+    const to = Number((scenarioRunId && args.to) ?? skill.steps.length)
+    if (!Number.isInteger(to) || to < from || to > skill.steps.length) throw Error('INVALID_STEP')
     if (!Number.isInteger(from) || from < 1 || from > skill.steps.length)
       throw Error('INVALID_STEP')
     const params = (args.params ?? {}) as Record<string, string>
-    const remaining = skill.steps.slice(from - 1)
-    progress.total = skill.steps.length
+    const remaining = skill.steps.slice(from - 1, to)
+    progress.total = to
     for (const { param } of remaining) {
       if (
         param &&
@@ -454,7 +485,10 @@ async function replay(
     const previous = resumes.get(id)
     if (
       from > 1 &&
-      (previous?.skill !== fingerprint || (!multi && previous.pages.get(1) !== page.id))
+      (previous?.skill !== fingerprint ||
+        previous.scenarioRunId !== scenarioRunId ||
+        (scenarioRunId && previous.next !== from) ||
+        (!multi && previous.pages.get(1) !== page.id))
     )
       return { ok: false, completed: 0, failedAt: from, reason: 'TAB_MISSING' }
     const state: Bindings =
@@ -462,6 +496,7 @@ async function replay(
         ? previous
         : {
             skill: fingerprint,
+            scenarioRunId,
             pages: new Map([[1, page.id]]),
             initial: new Set(identityManager.recordingPages(id).map((t) => t.page.id))
           }
@@ -492,8 +527,8 @@ async function replay(
         }
         const nativeClick =
           step.action === 'click' &&
-          remaining
-            .slice(completed + 1)
+          skill.steps
+            .slice(from + completed)
             .some((s) => s.openedBy === (step.tab ?? 1) && !state.pages.has(s.tab!))
         reason = await runStep(
           tab,
@@ -519,7 +554,8 @@ async function replay(
         }
       completed++
     }
-    resumes.delete(id)
+    if (to < skill.steps.length) state.next = to + 1
+    else resumes.delete(id)
     return { ok: true, completed }
   } finally {
     running.delete(id)
@@ -536,7 +572,7 @@ export async function recorderCommand(
   const current = captures.get(id)
   switch (name) {
     case 'record_start':
-      await start(id)
+      await startRecording(id)
       return { active: true }
     case 'record_inspect': {
       const step = cleanStep(args.step as RecordedStep)
@@ -573,18 +609,25 @@ export async function recorderCommand(
         active: !!current?.active,
         count: current?.skill.steps.length ?? 0,
         reason: current?.reason,
+        grouped: !!current?.group,
         draft: !!current
       }
     }
     case 'record_stop':
+      if (current?.group) throw Error('SCENARIO_RECORDING')
       if (!current) throw Error('NO_RECORDING')
       current.stop()
       captures.delete(id)
       return current.skill
     case 'record_cancel':
+      if (current?.group) throw Error('SCENARIO_RECORDING')
       current?.stop()
       captures.delete(id)
       return { active: false }
+    case 'record_history':
+      return skillHistory(args.skillId)
+    case 'record_proposal':
+      return { ...validate({ ...(args.skill as Skill), skillId: randomUUID() }), skillId: '' }
     case 'record_save':
       return saveSkill(args.skill as Skill)
     case 'record_delete':

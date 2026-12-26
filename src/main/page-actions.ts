@@ -1,3 +1,4 @@
+import { notePointer } from './scenario-report'
 import { isAbsolute } from 'node:path'
 import { writeFile, stat } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -246,6 +247,7 @@ async function operate(
       guard()
       await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
     }
+    notePointer(wc, x, y, name)
     if (!wc.isDestroyed()) identityManager.pointer(wc, x, y)
     return { ok: true, dialog: currentDialog(wc) }
   }

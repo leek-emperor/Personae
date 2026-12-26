@@ -1,6 +1,6 @@
 {
   "name": "@leek-emperor/personae-mcp",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Local MCP server, CLI and JavaScript SDK for the Personae browser.",
   "license": "MIT",
   "author": "fengli",

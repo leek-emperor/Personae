@@ -3,11 +3,12 @@ import type { ExtraClient } from '../preload/types'
 import type { InstallResult } from '../preload/types'
 import { randomUUID } from 'crypto'
 import { app } from 'electron'
-import { dirname, join } from 'path'
+import { delimiter, dirname, join } from 'path'
+import { execFile } from 'node:child_process'
 import { existsSync } from 'fs'
 import { readFile, writeFile, mkdir, rename, rm, lstat } from 'fs/promises'
 import { homedir } from 'os'
-import { agentBrowserPath } from './agent-bridge'
+import { agentBrowserPath, bridgeFilePath } from './agent-bridge'
 import { spliceTomlSection } from './toml'
 
 /**
@@ -265,4 +266,104 @@ export function installClient(key: ExtraClient): Promise<InstallResult> {
   if (!Object.hasOwn(profiles, key)) throw Error('Unsupported MCP client')
   const profile = profiles[key]
   return install(profile.path, profile.update, profile.initial)
+}
+
+type Host = 'codex' | 'claude' | ExtraClient
+function skillPath(key: Host): string {
+  const home = homedir()
+  const folder = {
+    claude: process.env.CLAUDE_CONFIG_DIR || join(home, '.claude'),
+    codex: join(home, '.agents'),
+    dsh: process.env.DSH_HOME || join(home, '.dsh'),
+    pi: process.env.PI_CODING_AGENT_DIR || join(home, '.pi', 'agent'),
+    opencode: join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode')
+  }
+  if (!Object.hasOwn(folder, key)) throw Error('Unsupported client')
+  return join(folder[key], 'skills', 'personae', 'SKILL.md')
+}
+function bundledSkill(): Promise<string> {
+  return readFile(
+    join(
+      app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'packages', 'personae-mcp'),
+      'skills',
+      'personae',
+      'SKILL.md'
+    ),
+    'utf8'
+  )
+}
+
+export async function inspectHosts(): Promise<
+  Record<Host, { detected: boolean; skill: boolean; path: string }>
+> {
+  const profiles = clientProfiles(nodeRuntimePath(), mcpScriptPath())
+  const files = {
+    codex: codexConfigPath(),
+    claude: claudeConfigPath(),
+    dsh: profiles.dsh.path,
+    pi: profiles.pi.path,
+    opencode: profiles.opencode.path
+  }
+  const roots = [
+    ...new Set([
+      ...(process.env.PATH ?? '').split(delimiter),
+      join(homedir(), '.local', 'bin'),
+      '/opt/homebrew/bin',
+      '/usr/local/bin'
+    ])
+  ].filter(Boolean)
+  const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : ['']
+  const skill = await bundledSkill().catch(() => null)
+  const entries = await Promise.all(
+    (Object.keys(files) as Host[]).map(async (key) => {
+      const path = skillPath(key)
+      const detected =
+        existsSync(files[key]) ||
+        roots.some((root) => extensions.some((ext) => existsSync(join(root, key + ext))))
+      const installed = !!skill && (await readFile(path, 'utf8').catch(() => '')) === skill
+      return [key, { detected, skill: installed, path }] as const
+    })
+  )
+  return Object.fromEntries(entries) as Awaited<ReturnType<typeof inspectHosts>>
+}
+
+export async function installHostSkill(key: Host): Promise<InstallResult> {
+  const source = await bundledSkill()
+  return install(skillPath(key), () => source)
+}
+
+// Probe the shipped stdio server in its own process with the same environment
+// as our launchers. No browser page or credential is read by this handshake.
+export async function verifyMcp(): Promise<{ desktop: string; client: string; scenario: boolean }> {
+  const input = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'doctor', arguments: {} }
+  })
+  const stdout = await new Promise<string>((resolve, reject) => {
+    const child = execFile(
+      nodeRuntimePath(),
+      [mcpScriptPath()],
+      {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PERSONAE_BRIDGE_FILE: bridgeFilePath() },
+        timeout: 8000,
+        windowsHide: true,
+        maxBuffer: 256 * 1024
+      },
+      (error, output) => (error ? reject(Error('MCP_START_FAILED')) : resolve(output))
+    )
+    child.stdin?.on('error', () => reject(Error('MCP_STDIN_FAILED')))
+    child.stdin?.end(input + '\n')
+  })
+  const packet = JSON.parse(stdout.trim())
+  if (packet.result?.isError || !packet.result?.content?.[0]?.text)
+    throw Error('BRIDGE_UNREACHABLE')
+  const data = JSON.parse(packet.result.content[0].text)
+  if (!data.connected) throw Error('BRIDGE_UNREACHABLE')
+  return {
+    desktop: data.desktopVersion,
+    client: data.clientVersion,
+    scenario: data.capabilities?.scenario === 1
+  }
 }

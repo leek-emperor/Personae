@@ -1,0 +1,78 @@
+.rail .teaching-status {
+  color: var(--bad);
+}
+.rec.scenario-editor[open] {
+  width: min(770px, 94vw);
+}
+.scenario-editor .teach-name {
+  flex: 1;
+  margin: 0;
+}
+.scenario-editor .teach-line,
+.teach-row,
+.teach-actions,
+.teach-deps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+}
+.teach-row > input[data-slot],
+.teach-line > input[data-slot] {
+  margin: 0;
+  flex: 1;
+}
+.teach-line label,
+.teach-line b {
+  flex: 1;
+  min-width: 0;
+}
+.teach-row .select-trigger {
+  flex: 1.35;
+  min-width: 100px;
+  width: auto;
+}
+.teach-line .select-trigger {
+  max-width: 200px;
+}
+.teach-deps,
+.teach-actions {
+  flex-wrap: wrap;
+}
+.teach-deps button {
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.teach-deps button[aria-pressed='true'] {
+  color: var(--acc);
+  background: var(--tint);
+  border-color: var(--acc);
+}
+.teach-step {
+  padding: 13px;
+  border: 1px solid var(--line);
+  margin: 6px 0;
+  border-radius: var(--r);
+}
+.teach-step[open] {
+  border-color: var(--line-strong);
+}
+.teach-step summary {
+  font-weight: 550;
+}
+.teach-step summary span {
+  font: 12px var(--mono);
+  color: var(--dim);
+}
+.teach-step summary small {
+  display: inline;
+  border-radius: 5px;
+  background: var(--tint);
+  color: var(--acc);
+  padding: 2px 6px;
+  margin-left: 8px;
+}
+.teach-step pre {
+  overflow: auto;
+  max-height: 200px;
+}

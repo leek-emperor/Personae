@@ -21,7 +21,10 @@ interface Props {
 const clients = ['codex', 'claude', 'dsh', 'pi', 'opencode'] as const
 type Client = (typeof clients)[number]
 export function Connections({ identities, info, mcp, lang, refresh }: Props): React.JSX.Element {
-  const [client, setClient] = useState<Client>('codex')
+  const [selected, setClient] = useState<Client>()
+  const client = selected ?? clients.find((k) => mcp?.hosts[k].detected) ?? 'codex'
+  const [health, setHealth] = useState('')
+  const [withSkill, setWithSkill] = useState(true)
   const [targets, setTargets] = useState<CdpTarget[] | null>(null)
   const [installed, setInstalled] = useState<InstallResult | null>(null)
   const [error, setError] = useState('')
@@ -50,7 +53,24 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
         : window.api.mcp.installClient(client))
     setInstalled(result)
     if (!result.ok) throw Error(result.error || t.writeFailed)
+    if (withSkill) {
+      const skill = await window.api.mcp.installSkill(client)
+      if (!skill.ok) throw Error(skill.error || t.writeFailed)
+    }
     await refresh()
+    await probe()
+  }
+  async function probe(): Promise<void> {
+    setHealth('')
+    const health = await window.api.mcp.verify()
+    setHealth(
+      (zh ? '本机桥接正常' : 'Local bridge connected') +
+        ' · MCP ' +
+        health.client +
+        ' / Personae ' +
+        health.desktop +
+        (health.scenario ? ' · Scenarios' : '')
+    )
   }
   async function inspect(): Promise<void> {
     const result = await window.api.agent.targets()
@@ -142,6 +162,15 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
               }}
             >
               {titles[key]}
+              {mcp.hosts[key].detected && (
+                <span
+                  className="ok-txt"
+                  title={zh ? '已检测到客户端或配置' : 'Client or configuration detected'}
+                >
+                  {' '}
+                  •
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -160,6 +189,17 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
             : 'Add Personae to your user MCP configuration. Existing files are backed up before changes. No API key required.'}
         </p>
         <code className="path">{path}</code>
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={withSkill}
+            onChange={(e) => setWithSkill(e.target.checked)}
+            disabled={busy}
+          />
+          {zh ? '同时安装或更新 Personae Skill' : 'Install or update the Personae skill'}{' '}
+          {mcp.hosts[client].skill && '✓'}
+        </label>
+        {withSkill && <code className="path">{mcp.hosts[client].path}</code>}
         {client === 'dsh' && (
           <p>
             {zh
@@ -234,6 +274,16 @@ export function Connections({ identities, info, mcp, lang, refresh }: Props): Re
         </details>
         <hr />
         <h2>{zh ? '2 · 验证连接' : '2 · Verify the connection'}</h2>
+        <div className="row">
+          <button disabled={busy} onClick={() => void run(probe)}>
+            {zh ? '检查本地 MCP' : 'Check local MCP'}
+          </button>
+          {health && (
+            <span role="status" className="ok-txt">
+              {health}
+            </span>
+          )}
+        </div>
         <p>
           {zh
             ? `保持 Personae 运行，重启 ${title}，在新对话中发送下面的提示。返回身份数量即表示连接成功，即使数量为 0。`

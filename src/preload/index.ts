@@ -1,8 +1,12 @@
+import { scenario } from './scenario'
+import { teaching } from './teaching'
 import type { ExtraClient } from './types'
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
 const api = {
+  scenario,
+  teaching,
   command: (name: string, args: Record<string, unknown>) =>
     ipcRenderer.invoke('runtime:command', name, args),
   identity: {
@@ -26,6 +30,9 @@ const api = {
   },
   mcp: {
     info: () => ipcRenderer.invoke('mcp:info'),
+    installSkill: (key: ExtraClient | 'codex' | 'claude') =>
+      ipcRenderer.invoke('mcp:installSkill', key),
+    verify: () => ipcRenderer.invoke('mcp:verify'),
     installClient: (key: ExtraClient) => ipcRenderer.invoke('mcp:installClient', key),
     installClaude: () => ipcRenderer.invoke('mcp:installClaude'),
     installCodex: () => ipcRenderer.invoke('mcp:installCodex')

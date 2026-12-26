@@ -10,6 +10,7 @@ interface Status {
   active: boolean
   count: number
   draft: boolean
+  grouped?: boolean
   reason?: string
   preview?: RecordedStep[]
   progress?: { step: number; total: number; stopped: boolean }
@@ -360,6 +361,13 @@ export default function Recorder({
                       </button>
                     </footer>
                   </>
+                ) : status.grouped ? (
+                  <p>
+                    {t(
+                      '这是跨身份录制，请返回场景工作台停止并检查所有角色的步骤。',
+                      'Recording across roles. Return to the scenario workspace to stop and review actions for all roles.'
+                    )}
+                  </p>
                 ) : status.draft ? (
                   <>
                     <h3 className="rec-live" aria-live="polite">

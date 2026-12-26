@@ -1,3 +1,5 @@
+import { registerScenarios } from './scenario-ipc'
+import { registerScenarioRecording } from './scenario-record'
 import { bindStrip, refreshStrips, setupStrip, windowFrame } from './window-strip'
 import { bindUpdates, identityChanged } from './events'
 import { dispatch } from './runtime'
@@ -20,6 +22,9 @@ import {
 import {
   getMcpSetupInfo,
   extraClientInfo,
+  inspectHosts,
+  installHostSkill,
+  verifyMcp,
   installClient,
   installCodexConfig,
   isCodexConfigured,
@@ -77,6 +82,8 @@ function createWindow(): void {
 }
 
 function registerIpc(): void {
+  registerScenarios(() => mainWindow?.webContents)
+  registerScenarioRecording(() => mainWindow?.webContents)
   setupStrip(() => {
     if (!mainWindow) createWindow()
     mainWindow?.show()
@@ -148,10 +155,21 @@ function registerIpc(): void {
   ipcMain.handle('mcp:info', async () => ({
     ...getMcpSetupInfo(),
     clients: await extraClientInfo(),
+    hosts: await inspectHosts(),
     claudeInstalled: await isClaudeConfigured(),
     codexInstalled: await isCodexConfigured()
   }))
 
+  ipcMain.handle('mcp:installSkill', (event, key) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame)
+      throw Error('LOCAL_ONLY')
+    return installHostSkill(key)
+  })
+  ipcMain.handle('mcp:verify', (event) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame)
+      throw Error('LOCAL_ONLY')
+    return verifyMcp()
+  })
   ipcMain.handle('mcp:installClient', (_event, key) => installClient(key))
   ipcMain.handle('mcp:installClaude', () => installClaudeConfig())
   ipcMain.handle('mcp:installCodex', () => installCodexConfig())

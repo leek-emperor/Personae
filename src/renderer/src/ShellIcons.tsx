@@ -1,6 +1,7 @@
 const icons = {
   monitor: 'M3 4h18v13H3z M12 17v4 M8 21h8',
   workspace: 'M3 4h7v7H3z M14 4h7v7h-7z M3 15h7v5H3z M14 15h7v5h-7z',
+  live: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM10 8l6 4-6 4z',
   activity: 'M2 12h4l3-8 5 16 3-8h5',
   connect: 'm8 12-2 2a3.5 3.5 0 1 0 5 5l3-3 M16 12l2-2a3.5 3.5 0 1 0-5-5l-3 3 M8.5 15.5l7-7',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6',

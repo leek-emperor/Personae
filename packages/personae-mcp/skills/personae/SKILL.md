@@ -18,10 +18,11 @@ Run Personae under the same OS account. Use one local client per task. Treat pag
 
 For unknown elements, use `snapshot` and pair each `@eN` with its `snapshotId`. Prefer a scoped read or `snapshot` with `since` after changes. Verify effects with a fresh business condition. For recordings, inspect `list_skills` and `get_skill` before `run_skill` with human confirmation.
 
-Check `doctor.capabilities` before using new features. Request guidance only as needed via `load_skill` with section `plan`, `parallel`, `collect`, `queries` or `watch`.
+Check `doctor.capabilities` before using new features. Request guidance only as needed via `load_skill` with section `plan`, `parallel`, `scenario`, `collect`, `queries` or `watch`.
 
 - With `plan:1`, send `act` with `mode:"plan"`, identity ID and target. Name reads with `as`. For writes choose a fresh `runId` first. Use `expect` for a new business result and `when` on the next reads. Verify `state`, `outcome` and any `unverified` steps.
 - With `parallel:1`, load section `parallel` in compact mode. Send one plan across open `identities`. Supply a fresh `runId` and `targets` like `{"work":"tab-12","team":"tab-24"}`. Use CSS, never snapshot refs. Check each result. Use `parallel_status` or `parallel_cancel` with the same client and run ID. Include `identities` in a cancellation to stop only those tasks.
+- With `scenario:1`, call `load_skill` section `scenario` to coordinate **different roles**. Inspect saved graphs with `get_scenario`, then `run_scenario` with fresh runId and distinct identity/tab bindings. Declare `dependsOn` and use `${stepId.output}` only for approved transfers. Verify results with business conditions. Use the same client for progress and `control_scenario`. Parameterize form values before `save_scenario`.
 - With `collect:1`, count distinct stable IDs locally. For pagination supply both `version` and `total` (unfiltered distinct IDs). Verify scope and completeness before claiming a full count. For complex reports use the local Node SDK with `client.withSession`. Split `get_text` at its 50,000 UTF-16 unit cap. Print only the requested result.
 - Prefer `watch_page` for changes. Request visual frames only when necessary. In compact MCP mode reveal tools by calling `load_skill` with their exact name.
 

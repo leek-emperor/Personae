@@ -251,3 +251,20 @@
 .rec-tabs code {
   min-width: 0;
 }
+
+.rec-revision details + details {
+  margin-top: 10px;
+}
+.rec-revision textarea,
+.rec.scenario-editor textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  font: 12px/1.5 var(--mono);
+  background: var(--panel);
+  color: var(--fg);
+  padding: 10px;
+  margin: 8px 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+}

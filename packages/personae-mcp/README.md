@@ -63,6 +63,7 @@ Use one client per independent task. Calls return the desktop's JSON result. The
 | --- | --- |
 | Pick an account | `list_identities` → `open_identity` → `check_account` |
 | Read another tab | `list_tabs` → `snapshot` with `target` |
+| Coordinate different roles | `run_scenario` → `get_scenario` / `control_scenario`, then `save_scenario` |
 | Run one plan across identities | `parallel` → `parallel_status` or `parallel_cancel` |
 | Avoid stale actions | Supply `snapshotId` with an `@eN` ref. Request a diff with `since`. |
 | Hand off sign-in | `request_takeover` → wait for the person → `get_session_status` |
@@ -114,6 +115,47 @@ JSON
 - **Scope.** Use plan steps with CSS selectors. Snapshot refs belong to one page. Only omit a target for a read on an identity with a single ordinary tab. Interactions (including hover and scroll) and pagination require explicit targets for every identity and a fresh `runId`. To reuse a saved query, replace `commands` with `templateId` and optional `params`. The first identity supplies the definition. Each target must match its saved origin.
 - **Scheduling.** Concurrency defaults to 4 and accepts 1–8. `timeoutMs` applies per identity. Failures are isolated by default. With `onError: "stop"`, active tasks finish and queued work is skipped after a failure. The desktop releases temporary leases. Release any leases you already held separately.
 - **Progress.** Supply a fresh `runId` up front. From another shell run `personae parallel status --session report --run-id daily-1` or `personae parallel cancel --session report --run-id daily-1`. In MCP or SDK call `parallel_status` or `parallel_cancel` with `{"runId":"daily-1"}` on the same client. To stop specific identities, add `--identities '["team"]'` or include `"identities":["team"]` in the cancellation request. In-flight actions can take time to settle. Poll until the run leaves `running`. The desktop keeps metadata for explicit run IDs for 15 minutes after completion, or until it exits. These calls and duplicate submissions return metadata only. Keep the original response and check each entry in `results` for `state`, `data` and `unverified`. Verify interrupted writes on the page before retrying.
+
+## Coordinate different roles
+
+Requires Personae 0.5 and `doctor.capabilities.scenario === 1`. In compact mode call `load_skill` with `{"section":"scenario"}` to reveal all four tools. Bind roles to distinct open identities and stable tab IDs from `list_tabs`. In this example the seller reads the order number and the buyer waits until that text appears. Replace the IDs and selectors with your approved test environment.
+
+```json
+{
+  "runId": "orders-1",
+  "scenario": {
+    "name": "Order visible to buyer",
+    "roles": {
+      "seller": {"identity": "shop", "target": "tab-12"},
+      "buyer": {"identity": "customer", "target": "tab-15"}
+    },
+    "steps": [
+      {"id": "read", "role": "seller", "commands": [
+        {"name": "get_text", "args": {"ref": "#order-number"}, "as": "number"}
+      ]},
+      {"id": "verify", "role": "buyer", "dependsOn": ["read"], "commands": [
+        {"name": "wait_for", "args": {"text": "${read.number}", "timeoutMs": 10000}}
+      ]}
+    ]
+  }
+}
+```
+
+Submit the same JSON using MCP `run_scenario`, SDK `client.call('run_scenario', input)` or the CLI.
+
+```sh
+personae scenario run --session orders --stdin --dry-run < run.json
+personae scenario run --session orders --stdin < run.json
+# From another shell using the original session
+personae scenario get --session orders --run-id orders-1
+personae scenario control --session orders --run-id orders-1 --action pause --role buyer
+personae scenario control --session orders --run-id orders-1 --action resume --role buyer
+```
+
+- Up to 16 roles and 100 steps. Each step uses plan `commands` with literal CSS, or a recorded `skillId` with `params` and optional one-based `from` / `to`. Each skill replay requires local confirmation. Inspect the target site, expected transfers and actions before approving. Independent steps run concurrently across up to four roles. Explicitly declare all dependencies. Failed steps skip descendants.
+- Put a full `${stepId.output}` from a direct dependency's named `get_text`, or `${input.key}` from `scenario.inputs`, in `fill.text`, `select.value`, `wait_for.text` or a skill parameter. Values never become commands or selectors. Keep sensitive data out of titles, selectors, saved fields and exports.
+- `save_scenario` takes `{"scenario": ...}` without inputs. Parameterize all form values first. `get_scenario` without arguments lists saved scenarios. Use `{"name":"Order visible to buyer"}` to inspect one, then run with `{"runId":"orders-2","name":"Order visible to buyer"}` and optional top-level `roles` (complete replacement) or `inputs`. Use fresh bindings after tabs change. Offline validation cannot resolve saved names.
+- A run waits for completion and cancels on client disconnect or after 15 minutes. Use the same client and `runId` for progress or control. Pause takes effect between steps. Cancel interrupts work and cannot undo dispatched actions. Check each step's `reason` and `outcome`. A completed action without a business condition is not proof of success. Use `expect` markers or explicit verification steps. Receipts contain metadata only and expire 15 minutes after completion or at app exit. Check interrupted actions on the page before retrying.
 
 ## Browser plans
 

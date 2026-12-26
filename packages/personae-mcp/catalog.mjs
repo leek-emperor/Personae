@@ -335,6 +335,71 @@ tool(
   ['expression']
 )
 
+// A scenario binds each role to one distinct, already-open browser identity.
+// The same schema is used for offline dry-runs, desktop saves and bridge calls.
+const scenarioName = { ...str, minLength: 1, maxLength: 100 }
+const roleName = { ...str, minLength: 1, maxLength: 64 }
+const roles = {
+  type: 'object',
+  additionalProperties: object({ identity: keyId, target: keyId }, ['identity'])
+}
+const bindings = { type: 'object', additionalProperties: { ...str, maxLength: 8192 } }
+const rangeIndex = { type: 'integer', minimum: 1, maximum: 100 }
+const scenario = object(
+  {
+    name: scenarioName,
+    roles,
+    inputs: bindings,
+    steps: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 100,
+      items: object(
+        {
+          id: roleName,
+          role: roleName,
+          title: { ...str, maxLength: 160 },
+          dependsOn: { type: 'array', items: roleName, maxItems: 100, uniqueItems: true },
+          commands: { ...commands, items: step(planNames) },
+          skillId: { ...str, pattern: '^[a-f0-9-]{36}$' },
+          params: bindings,
+          from: rangeIndex,
+          to: rangeIndex
+        },
+        ['id', 'role']
+      )
+    }
+  },
+  ['name', 'roles', 'steps']
+)
+tool(
+  'Scenarios',
+  'run_scenario',
+  'Run one role graph with fresh runId. Pass scenario, or saved name with roles and inputs. Uses pinned tabs. No automatic retries.',
+  { runId: keyId, scenario, name: scenarioName, roles, inputs: bindings },
+  ['runId']
+)
+tool(
+  'Scenarios',
+  'get_scenario',
+  'Use runId for progress, name for a saved graph, or no arguments for a saved list.',
+  { runId: keyId, name: scenarioName }
+)
+tool(
+  'Scenarios',
+  'control_scenario',
+  'Pause after active steps, resume, or cancel immediately. Omit role to control all roles.',
+  { runId: keyId, action: { ...str, enum: ['pause', 'resume', 'cancel'] }, role: roleName },
+  ['runId', 'action']
+)
+tool(
+  'Scenarios',
+  'save_scenario',
+  'Save a reusable graph after local confirmation. Parameterize form values and omit runtime inputs.',
+  { scenario },
+  ['scenario']
+)
+
 export function lookup(name) {
   const tool = catalog.find((item) => item.name === name)
   if (!tool) throw new Error('UNKNOWN_TOOL: ' + name)
@@ -554,6 +619,117 @@ function validateSteps(input, saving) {
   })
 }
 
+function validKey(key) {
+  return (
+    /^[\p{L}\p{N}_-]{1,64}$/u.test(key) &&
+    !Object.hasOwn(Object.prototype, key) &&
+    key !== 'prototype'
+  )
+}
+
+// Only data-bearing arguments can carry variables. A value read on a page
+// must never influence a role, selector, command name, target or dependency.
+export function mapScenarioValues(item, replace) {
+  if (item.params)
+    return {
+      ...item,
+      params: Object.fromEntries(Object.entries(item.params).map(([k, v]) => [k, replace(v)]))
+    }
+  if (!item.commands) return item
+  return {
+    ...item,
+    commands: item.commands.map((command) => {
+      const { args, name } = command
+      const key = name === 'select' ? 'value' : 'text'
+      if (!['select', 'fill', 'wait_for'].includes(name) || args?.[key] === undefined)
+        return command
+      return { ...command, args: { ...args, [key]: replace(args[key], name) } }
+    })
+  }
+}
+
+export function validateScenario(input, saving = false) {
+  validate(input, scenario, 'scenario')
+  requireArg(
+    input.name.trim() === input.name && !/\p{Cc}/u.test(input.name),
+    'invalid scenario name'
+  )
+  const entries = Object.entries(input.roles)
+  requireArg(entries.length && entries.length <= 16, 'expected 1–16 roles')
+  requireArg(
+    new Set(entries.map(([, binding]) => binding.identity)).size === entries.length,
+    'roles need distinct identities'
+  )
+  for (const [role, { target }] of entries) {
+    requireArg(validKey(role), 'invalid role')
+    requireArg(!target || /^tab-\d+$/.test(target), 'expected a stable tab ID')
+  }
+  requireArg(!saving || !input.inputs, 'omit inputs when saving')
+  const steps = new Map(input.steps.map((item) => [item.id, item]))
+  requireArg(steps.size === input.steps.length, 'duplicate step ID')
+  const done = new Set()
+  const visiting = new Set()
+  const used = new Set()
+  function visit(id) {
+    if (done.has(id)) return
+    const item = steps.get(id)
+    requireArg(item && id !== 'input' && validKey(id), 'unknown dependency or invalid step ID')
+    requireArg(!visiting.has(id), 'circular dependency')
+    visiting.add(id)
+    const { role, dependsOn = [], commands, skillId, params, from, to } = item
+    requireArg(Object.hasOwn(input.roles, role), 'unknown role')
+    for (const dep of dependsOn) visit(dep)
+    requireArg(Boolean(skillId) !== Boolean(commands), 'use commands or skillId for each step')
+    if (commands) {
+      requireArg(!params && !from && !to, 'params/from/to require skillId')
+      const { identity } = input.roles[role]
+      validateSteps({ identity, identities: [identity], mode: 'plan', commands }, false)
+    } else {
+      requireArg(!to || to >= (from ?? 1), 'invalid skill range')
+      if (from > 1) {
+        const previous = [...done]
+          .reverse()
+          .map((key) => steps.get(key))
+          .find((s) => s.role === role)
+        requireArg(
+          previous?.skillId === skillId && previous.to === from - 1,
+          'skill continuation requires a preceding segment'
+        )
+      }
+    }
+    const stripped = mapScenarioValues(item, (value, kind) => {
+      const match = /^\$\{([^.{}]+)\.([^.{}]+)\}$/.exec(value)
+      if (!match) {
+        requireArg(!saving || kind === 'wait_for', 'parameterize values before saving')
+        return value
+      }
+      const [, source, key] = match
+      requireArg(validKey(key), 'invalid variable')
+      if (source === 'input') {
+        requireArg(saving || Object.hasOwn(input.inputs ?? {}, key), 'missing input ' + key)
+        used.add(key)
+      } else {
+        requireArg(
+          dependsOn.includes(source) &&
+            steps
+              .get(source)
+              .commands?.some((command) => command.name === 'get_text' && command.as === key),
+          'variables must name a get_text output of a direct dependency'
+        )
+      }
+      return ''
+    })
+    requireArg(!JSON.stringify(stripped).includes('${'), 'unsupported variable location or syntax')
+    visiting.delete(id)
+    done.add(id)
+  }
+  for (const id of steps.keys()) visit(id)
+  requireArg(
+    Object.keys(input.inputs ?? {}).every((key) => used.has(key)),
+    'unused scenario input'
+  )
+}
+
 export function validateArgs(name, args) {
   validate(args, lookup(name).inputSchema, name)
   for (const key of ['identity', 'target', 'frame', 'ref', 'selector', 'snapshotId', 'skillId']) {
@@ -572,5 +748,14 @@ export function validateArgs(name, args) {
   if (name === 'watch_page')
     requireArg(!/^\d+$/.test(args.target.trim()), 'watch_page requires a stable target ID')
   if (name === 'parallel') validateParallel(args)
+  if (name === 'save_scenario') validateScenario(args.scenario, true)
+  if (name === 'run_scenario') {
+    requireArg(Boolean(args.name) !== Boolean(args.scenario), 'use scenario or name')
+    if (args.scenario) {
+      requireArg(!args.inputs && !args.roles, 'inline inputs and roles belong inside scenario')
+      validateScenario(args.scenario)
+    }
+  }
+  if (name === 'get_scenario') requireArg(!args.runId || !args.name, 'use runId or name')
   if (name === 'act' || name === 'save_query') validateSteps(args, name === 'save_query')
 }

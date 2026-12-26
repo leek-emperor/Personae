@@ -1,4 +1,5 @@
 import { RecordingTab, RecordingTabs } from './RecordingTab'
+import { SkillProposal } from './SkillProposal'
 import { useState } from 'react'
 import { isSuccessSelector, type Skill, type RecordedStep } from '../../shared/recording'
 import type { Invoke, Perform, Translate } from './SkillLibrary'
@@ -73,6 +74,19 @@ export function SkillEditor({
         <code>{draft.startUrl}</code>
       </p>
       <RecordingTabs steps={draft.steps} t={t} />
+      <SkillProposal
+        key={draft.skillId}
+        draft={draft}
+        t={t}
+        invoke={invoke}
+        perform={perform}
+        notify={setNotice}
+        apply={(skill) => {
+          setUndo(undefined)
+          setMatch(undefined)
+          setDraft(skill)
+        }}
+      />
       {!draft.steps.length && (
         <p>
           {t(

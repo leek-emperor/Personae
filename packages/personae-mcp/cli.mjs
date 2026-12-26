@@ -11,6 +11,10 @@ const aliases = {
   'plan receipt': 'plan_receipt',
   'parallel status': 'parallel_status',
   'parallel cancel': 'parallel_cancel',
+  'scenario run': 'run_scenario',
+  'scenario get': 'get_scenario',
+  'scenario control': 'control_scenario',
+  'scenario save': 'save_scenario',
   'query list': 'list_queries',
   'query save': 'save_query',
   'query delete': 'delete_query',
@@ -33,6 +37,10 @@ function kebab(value) {
 }
 
 const examples = {
+  run_scenario: 'personae scenario run --session checkout --stdin --dry-run < run.json',
+  get_scenario: 'personae scenario get --session checkout --run-id demo-1',
+  control_scenario: 'personae scenario control --session checkout --run-id demo-1 --action pause',
+  save_scenario: 'personae scenario save --session checkout --stdin < save.json',
   parallel: `personae parallel --session report --run-id daily-1 --dry-run --identities '["work","team"]' --commands '[{"name":"get_text","args":{"ref":"h1"},"as":"title"}]'`,
   parallel_status: 'personae parallel status --session report --run-id daily-1',
   parallel_cancel: `personae parallel cancel --session report --run-id daily-1 --identities '["team"]'`,
@@ -174,7 +182,8 @@ async function main(argv) {
       JSON.stringify({
         valid: true,
         tool: tool.name,
-        steps: args.commands?.length,
+        steps: args.commands?.length ?? args.scenario?.steps?.length,
+        ...(tool.name === 'run_scenario' && args.name ? { scenarioResolved: false } : {}),
         ...(tool.name === 'parallel' ? { identities: args.identities.length } : {}),
         ...(args.templateId && ['act', 'parallel'].includes(tool.name)
           ? { templateResolved: false }

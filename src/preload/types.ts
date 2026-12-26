@@ -64,6 +64,10 @@ export type CdpTarget = {
 export type ExtraClient = 'dsh' | 'pi' | 'opencode'
 export type ClientSetup = { path: string; snippet: string; installed: boolean }
 export type McpSetupInfo = {
+  hosts: Record<
+    ExtraClient | 'codex' | 'claude',
+    { detected: boolean; skill: boolean; path: string }
+  >
   clients: Record<ExtraClient, ClientSetup>
   nodeRuntime: string
   scriptPath: string
@@ -86,6 +90,8 @@ export type InstallResult = {
 }
 
 export type Api = {
+  scenario: import('../shared/scenario').ScenarioAPI
+  teaching: import('../shared/teaching').TeachingAPI
   command: <T = unknown>(name: string, args: Record<string, unknown>) => Promise<T>
   identity: {
     list: () => Promise<IdentityState[]>
@@ -104,6 +110,8 @@ export type Api = {
   }
   mcp: {
     info: () => Promise<McpSetupInfo>
+    installSkill: (key: ExtraClient | 'codex' | 'claude') => Promise<InstallResult>
+    verify: () => Promise<{ desktop: string; client: string; scenario: boolean }>
     installClient: (key: ExtraClient) => Promise<InstallResult>
     installClaude: () => Promise<InstallResult>
     installCodex: () => Promise<InstallResult>

@@ -100,6 +100,7 @@ export async function startAgentBridge(): Promise<number> {
             commands: catalog.map((t) => t.name),
             plan: 1,
             parallel: 1,
+            scenario: 1,
             parallelLimits,
             collect: 1,
             queries: 1,

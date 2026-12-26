@@ -6,6 +6,7 @@ import {
   isSuccessSelector,
   type RecordedStep,
   type Skill,
+  type SkillRevision,
   type SkillSummary
 } from '../shared/recording'
 
@@ -106,13 +107,46 @@ export function validate(skill: Skill): Skill {
   }
 }
 
+async function writeJson(target: string, value: unknown): Promise<void> {
+  const temp = target + '.' + randomUUID()
+  await writeFile(temp, JSON.stringify(value), { mode: 0o600, flag: 'wx' })
+  try {
+    await rename(temp, target)
+  } finally {
+    await unlink(temp).catch(() => {})
+  }
+}
+
+// The history file does not end in .json and cannot be discovered as a live skill.
+// Snapshots are validated using the same contract as the active revision.
+export async function skillHistory(id: unknown): Promise<SkillRevision[]> {
+  const raw = await readFile(file(id) + '.history', 'utf8').catch((e) => {
+    if (e.code !== 'ENOENT') throw e
+    return '[]'
+  })
+  return (JSON.parse(raw) as SkillRevision[]).slice(0, 10).map(({ savedAt, skill }) => ({
+    savedAt,
+    skill: validate({ ...skill, skillId: String(id) })
+  }))
+}
+
 export async function saveSkill(input: Skill): Promise<Skill> {
   const skill = validate({ ...input, skillId: input.skillId || randomUUID() })
   await mkdir(directory(), { recursive: true, mode: 0o700 })
   const target = file(skill.skillId)
-  const temp = target + '.' + randomUUID()
-  await writeFile(temp, JSON.stringify(skill, null, 2), { mode: 0o600, flag: 'wx' })
-  await rename(temp, target)
+  const previous =
+    input.skillId &&
+    (await readSkill(input.skillId).catch((e) => {
+      if (e.code !== 'ENOENT') throw e
+      return null
+    }))
+  if (previous) {
+    if (JSON.stringify(previous) === JSON.stringify(skill)) return skill
+    const revisions = await skillHistory(skill.skillId)
+    const entry = { savedAt: Date.now(), skill: previous }
+    await writeJson(target + '.history', [entry, ...revisions.slice(0, 9)])
+  }
+  await writeJson(target, skill)
   return skill
 }
 
@@ -137,6 +171,9 @@ export async function listSkills(): Promise<SkillSummary[]> {
 }
 
 export async function removeSkill(id: unknown): Promise<void> {
+  await unlink(file(id) + '.history').catch((e) => {
+    if (e.code !== 'ENOENT') throw e
+  })
   await unlink(file(id))
 }
 

@@ -20,6 +20,7 @@ ${config}
 执行任务时
 - 用身份 ID 指定账号。通过 open_identity 打开窗口，必要时用 list_tabs 确认 target。不要根据页面标题推测身份。
 - 先用 snapshot 观察，点击或填写时将 ref 与同一份快照的 snapshotId 一起传入。页面变化后重新检查，避免重复提交。
+- 多角色任务先加载 load_skill({section:'scenario'})，用 get_scenario 检查角色与步骤，再用 run_scenario 执行。
 - 通过 list_skills 和 get_skill 查找已录制的流程。用 load_skill({section:'act'}) 查看批量操作说明。
 - 登录或授权需要我处理时调用 request_takeover，等待我交还控制权。任务结束后调用 release_session。`
   }
@@ -32,6 +33,7 @@ Reload MCP and run doctor, then list_identities. ${identities.length ? 'Confirm 
 When running a task
 - Use identity IDs. Call open_identity, then list_tabs for a target when needed. Never infer identity from a page title.
 - Observe with snapshot. Pair every ref with its original snapshotId. If stale, check the new state before retrying.
+- For multiple roles, load_skill({section:'scenario'}), inspect with get_scenario and execute with run_scenario.
 - Discover recordings with list_skills and get_skill. Use load_skill({section:'act'}) for batch syntax.
 - Use request_takeover for sign-in or approval and wait for me to return control. Call release_session when finished.`
 }

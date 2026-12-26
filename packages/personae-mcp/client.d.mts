@@ -46,6 +46,10 @@ export interface Commands {
   list_queries: { identity: string }
   delete_query: { identity: string, templateId: string }
   eval_js: { identity: string, target?: string, frame?: string, expression: string }
+  run_scenario: {runId:string} & ({scenario: Scenario} | {name: string, roles?: Scenario["roles"], inputs?: Scenario["inputs"]})
+  get_scenario: { runId?: string, name?: string }
+  control_scenario: { runId: string, action: "pause" | "resume" | "cancel", role?: string }
+  save_scenario: {scenario: Omit<Scenario, "inputs">}
 }
 type CollectFields = { rows: string, key: string, reduce: "countDistinct", where?: { field: string, equals: string }, pages?: { next: string, cursor: string, end: string, max: number }, version?: string, total?: string }
 export type CollectArgs = CollectFields & (
@@ -88,6 +92,14 @@ export type ParallelResult = {
   runId: string, state: 'running' | 'done' | 'partial' | 'cancelled' | 'stopped',
   results: ParallelItem[], completed: number, total: number, replayed?: boolean
 }
+export type Scenario = { name: string, roles: Record<string, { identity: string, target?: string }>, inputs?: Record<string, string>, steps: Array<{ id: string, role: string, title?: string, dependsOn?: Array<string>, commands?: Array<{ name: "get_text" | "get_url" | "collect" | "click" | "fill" | "press" | "select" | "hover" | "scroll" | "wait_for", args?: Record<string, unknown>, as?: string, when?: string, expect?: Record<string, { selector: string }> }>, skillId?: string, params?: Record<string, string>, from?: number, to?: number }> }
+export type ScenarioRun = Pick<Scenario, 'name' | 'roles'> & {
+  runId: string, state: 'running' | 'paused' | 'done' | 'failed' | 'cancelled',
+  pausedRoles: string[], startedAt: number, endedAt?: number,
+  steps: Array<{id:string, role:string, title?:string, action?:string, startedAt?:number, endedAt?:number,
+    state:'queued' | 'running' | 'done' | 'failed' | 'skipped' | 'cancelled', reason?:string, outcome?:string}>
+}
+export type ScenarioSummary = Pick<Scenario, 'name' | 'roles'> & {steps:number}
 export type SavedQuery = { templateId: string, origin: string, params: string[] }
 export type ToolName = keyof Commands
 export type PageUpdate = {cursor:string,changed:boolean,visual:boolean,fields?:string[],truncated?:boolean,base64?:string,mimeType?:string,width?:number,height?:number}
@@ -101,6 +113,10 @@ export interface KnownOutputs {
   act: BatchResult | PlanResult
   plan_receipt: PlanReceipt
   parallel: ParallelResult
+  run_scenario: ScenarioRun
+  control_scenario: ScenarioRun
+  save_scenario: {name:string}
+  get_scenario: ScenarioRun | Scenario | ScenarioSummary[]
   parallel_status: ParallelResult
   parallel_cancel: ParallelResult
   save_query: SavedQuery
@@ -124,10 +140,13 @@ export interface BrowserSession {
 export interface PersonaeClient {
   readonly clientId: string
   withSession<T>(identity: string, work: (browser: BrowserSession) => Promise<T>, options?: { waitMs?: number, ttlMs?: number, signal?: AbortSignal }): Promise<T>
+  call(name: 'get_scenario', args: {runId:string}, options?:CallOptions): Promise<ScenarioRun>
+  call(name: 'get_scenario', args: {name:string}, options?:CallOptions): Promise<Scenario>
+  call(name: 'get_scenario', args?: Record<string,never>, options?:CallOptions): Promise<ScenarioSummary[]>
   call(name: 'act', args: Plan, options?: CallOptions): Promise<PlanResult>
   call(name: 'act', args: Batch, options?: CallOptions): Promise<BatchResult>
   call<K extends ToolName>(name: K, args: Commands[K], options?: CallOptions): Promise<Output<K>>
-  call<K extends 'doctor' | 'list_identities' | 'list_sessions' | 'load_skill'>(name: K): Promise<Output<K>>
+  call<K extends 'doctor' | 'list_identities' | 'list_sessions' | 'load_skill' | 'get_scenario'>(name: K): Promise<Output<K>>
 }
 export function diagnostic(err: Error): {error: string, code: string, hint?: string}
 export function createClient(options?: { clientName?: string, clientId?: string }): PersonaeClient

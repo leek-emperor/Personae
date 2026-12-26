@@ -103,6 +103,8 @@ function readBridge() {
 }
 
 const guide = {
+  scenario:
+    'Check doctor.capabilities.scenario=1. Call run_scenario with {"runId":"orders-1","scenario":{"name":"Orders","roles":{"shop":{"identity":"work","target":"tab-1"},"buyer":{"identity":"test","target":"tab-2"}},"steps":[{"id":"read","role":"shop","commands":[{"name":"get_text","args":{"ref":"#order"},"as":"number"}]},{"id":"verify","role":"buyer","dependsOn":["read"],"commands":[{"name":"wait_for","args":{"text":"${read.number}"}}]}]}}. Use distinct open IDs. Independent roles run concurrently. Step alternatives: commands or skillId with params. Use ${input.key} from scenario.inputs for form values. Omit inputs before saving. Use same client and runId for get_scenario and control_scenario. Check unverified actions on the page.',
   parallel:
     'Check doctor.capabilities.parallel=1. Try {"identities":["work","team"],"runId":"daily-1","commands":[{"name":"get_text","args":{"ref":"h1"},"as":"title"}]}. Use open IDs. Supply targets by ID for multiple tabs, interactions or pagination. Use a fresh runId. No snapshot refs. A templateId loads a saved query from identities[0] for same-origin pages. Check each result. Use parallel_status or parallel_cancel with the same client and runId. Optionally pass identities to cancel only a subset.',
   plan: 'Check doctor.capabilities.plan first. Call act with mode "plan", identity ID, target tabId, unique runId and commands. Reads need as. Attach expect:{ok:{selector:"#ready"}} to a trigger and immediately follow with {name:"get_text",when:"ok",args:{ref:"#status"},as:"status"}. Require a fresh, unique match. Inspect state and unverified steps. Use plan_receipt after interruption. Never replay uncertain writes.',
@@ -129,12 +131,16 @@ function loadSkill(section = '') {
   if (q === 'personae') return readFileSync(join(here, 'skills', 'personae', 'SKILL.md'), 'utf8')
   if (q === 'collect') return { guide: guide.collect, args: collectArgs }
   if (q === 'plan') return { guide: guide.plan, commands: planNames }
-  if (q === 'parallel') {
+  if (q === 'parallel' || q === 'scenario') {
     // Reveal the full group together so a caller can cancel an active request.
     const tools = catalog
-      .filter((t) => t.name === 'parallel' || t.name.startsWith('parallel_'))
+      .filter((t) =>
+        q === 'scenario'
+          ? t.name.endsWith('_scenario')
+          : t.name === 'parallel' || t.name.startsWith('parallel_')
+      )
       .map((t) => ({ name: t.name, ...t.inputSchema }))
-    return { guide: guide.parallel, tools }
+    return { guide: guide[q], tools }
   }
   const exact = Object.hasOwn(guide, q) || catalog.some((t) => t.name === q)
   const entries = Object.entries(guide).filter(
@@ -292,6 +298,7 @@ async function scoped(clientName, identity, work, options = {}) {
 // A parallel request can outlive a single plan while later identities wait for a slot.
 function requestTimeout(name, args) {
   if (name === 'doctor') return 4000
+  if (name === 'run_scenario') return 16 * 60_000
   if (name !== 'parallel') return 120000
   const slots = args.concurrency ?? parallelLimits.defaultConcurrency
   const waves = Math.ceil(args.identities.length / slots)

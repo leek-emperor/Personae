@@ -112,6 +112,9 @@ function tsType(schema) {
 const fields = catalog
   .map(({ name, inputSchema }) => {
     if (name === 'act') return '  act: Batch | Plan'
+    if (name === 'run_scenario')
+      return '  run_scenario: {runId:string} & ({scenario: Scenario} | {name: string, roles?: Scenario["roles"], inputs?: Scenario["inputs"]})'
+    if (name === 'save_scenario') return '  save_scenario: {scenario: Omit<Scenario, "inputs">}'
     if (name === 'parallel') return '  parallel: Parallel'
     if (name === 'save_query')
       return '  save_query: { identity: string, target: string, commands: QueryStep[] }'
@@ -120,6 +123,8 @@ const fields = catalog
   .join('\n')
 const names = (list) => list.map((name) => "'" + name + "'").join(' | ')
 const parallel = catalog.find((tool) => tool.name === 'parallel').inputSchema
+const scenario = catalog.find((tool) => tool.name === 'save_scenario').inputSchema.properties
+  .scenario
 const interactions = planNames.filter((name) => !queryNames.includes(name))
 writeFileSync(
   join(packageDir, 'client.d.mts'),
@@ -168,6 +173,14 @@ export type ParallelResult = {
   runId: string, state: 'running' | 'done' | 'partial' | 'cancelled' | 'stopped',
   results: ParallelItem[], completed: number, total: number, replayed?: boolean
 }
+export type Scenario = ${tsType(scenario)}
+export type ScenarioRun = Pick<Scenario, 'name' | 'roles'> & {
+  runId: string, state: 'running' | 'paused' | 'done' | 'failed' | 'cancelled',
+  pausedRoles: string[], startedAt: number, endedAt?: number,
+  steps: Array<{id:string, role:string, title?:string, action?:string, startedAt?:number, endedAt?:number,
+    state:'queued' | 'running' | 'done' | 'failed' | 'skipped' | 'cancelled', reason?:string, outcome?:string}>
+}
+export type ScenarioSummary = Pick<Scenario, 'name' | 'roles'> & {steps:number}
 export type SavedQuery = { templateId: string, origin: string, params: string[] }
 export type ToolName = keyof Commands
 export type PageUpdate = {cursor:string,changed:boolean,visual:boolean,fields?:string[],truncated?:boolean,base64?:string,mimeType?:string,width?:number,height?:number}
@@ -181,6 +194,10 @@ export interface KnownOutputs {
   act: BatchResult | PlanResult
   plan_receipt: PlanReceipt
   parallel: ParallelResult
+  run_scenario: ScenarioRun
+  control_scenario: ScenarioRun
+  save_scenario: {name:string}
+  get_scenario: ScenarioRun | Scenario | ScenarioSummary[]
   parallel_status: ParallelResult
   parallel_cancel: ParallelResult
   save_query: SavedQuery
@@ -204,6 +221,9 @@ export interface BrowserSession {
 export interface PersonaeClient {
   readonly clientId: string
   withSession<T>(identity: string, work: (browser: BrowserSession) => Promise<T>, options?: { waitMs?: number, ttlMs?: number, signal?: AbortSignal }): Promise<T>
+  call(name: 'get_scenario', args: {runId:string}, options?:CallOptions): Promise<ScenarioRun>
+  call(name: 'get_scenario', args: {name:string}, options?:CallOptions): Promise<Scenario>
+  call(name: 'get_scenario', args?: Record<string,never>, options?:CallOptions): Promise<ScenarioSummary[]>
   call(name: 'act', args: Plan, options?: CallOptions): Promise<PlanResult>
   call(name: 'act', args: Batch, options?: CallOptions): Promise<BatchResult>
   call<K extends ToolName>(name: K, args: Commands[K], options?: CallOptions): Promise<Output<K>>
