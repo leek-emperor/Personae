@@ -172,7 +172,7 @@ try {
     timeoutMs: 4000,
     commands: plan.commands
   }
-  const group = await agent.call('parallel', job)
+  const group = await agent.parallel(job)
   assert.equal(group.state, 'done', JSON.stringify(group))
   assert.deepEqual(
     group.results.map((row) => row.data.status),
@@ -190,6 +190,21 @@ try {
   }
   await call('release_session')
   if (benchmark) await benchmark.measureCompact({ identity: 'a', target }, payloads)
+  const sdk = createClient({ bridgeFile: bridge })
+  assert.equal((await sdk.doctor()).connected, true)
+  assert.equal((await sdk.listIdentities()).length, 2)
+  const tab = await sdk.withSession('a', async (session) => {
+    const page = session.tab(target)
+    assert.equal(page.identity, 'a')
+    await assert.rejects(page.getUrl({ target: b }), { code: 'INVALID_ARGUMENT' })
+    await assert.rejects(page.getText({ identity: 'b' }), { code: 'INVALID_ARGUMENT' })
+    const url = await page.getUrl()
+    const plan = await page.plan({ commands: [{ name: 'get_url', as: 'url' }] })
+    assert.equal(plan.data.url, url)
+    assert.deepEqual((await page.batch([{ name: 'get_url' }])).results, [url])
+    return page
+  })
+  await assert.rejects(tab.getUrl(), { code: 'SESSION_ENDED' })
   await other.call('acquire_session', { identity: 'a' })
   console.log('PASS')
 } finally {

@@ -35,7 +35,7 @@ Select **Try the demo → Run demo**. Three temporary profiles run a local order
 
 Open **Connections** and pick one of [13 clients](packages/personae-mcp/README.md#desktop-setup), including OpenClaw, Hermes Agent, Cursor and Kimi Code CLI. Configure the local server and optional Skill. Restart the client with Personae running and paste the verification prompt in a fresh session. **Other MCP client** provides a portable stdio configuration. Use this checkout's client until a matching npm version ships.
 
-Building your own agent? Try the [Python SDK](packages/personae-python/README.md) or [framework examples](examples/harnesses/README.md) for OpenAI Agents SDK, Claude Agent SDK, LangChain/LangGraph, Mastra and Vercel AI SDK.
+Building your own agent? Try the [JavaScript / TypeScript SDK](packages/personae-mcp/README.md#javascript-and-typescript-sdk), [Python SDK](packages/personae-python/README.md) or [framework examples](examples/harnesses/README.md) for OpenAI Agents SDK, Claude Agent SDK, LangChain/LangGraph, Mastra and Vercel AI SDK.
 
 ```sh
 node packages/personae-mcp/cli.mjs --help

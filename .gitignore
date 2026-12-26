@@ -20,3 +20,5 @@ resources/mcp-version.json
 .agents/
 .claude/
 skills-lock.json
+
+/leek-emperor-personae-mcp-*.tgz

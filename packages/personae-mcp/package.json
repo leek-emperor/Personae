@@ -20,12 +20,13 @@
   },
   "exports": {
     "types": "./client.d.mts",
-    "import": "./client.mjs"
+    "import": "./client.mjs",
+    "default": "./client.mjs"
   },
   "files": [
     "*.mjs",
     "skills/personae/SKILL.md",
-    "client.d.mts",
+    "*.d.mts",
     "README.md",
     "LICENSE"
   ],

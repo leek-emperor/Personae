@@ -39,23 +39,70 @@ personae skill list --identity work
 personae session release --identity work
 ```
 
-## SDK
+## JavaScript and TypeScript SDK
+
+The SDK runs in Node.js under the same OS account as the desktop. It connects directly to the local bridge. No model, running MCP process or runtime dependency is required. Use Node 22.13+ for both ESM and CommonJS.
+
+For the 0.5 development branch, run `npm run sdk:pack` in a checkout with dependencies installed. In your own project, install the resulting archive with `npm install ./leek-emperor-personae-mcp-0.5.0.tgz`. The package ships its TypeScript declarations. No separate types package is needed.
+
+Save this example as `read.mjs` and run `node read.mjs` to see available identities. Open the intended identity in Personae, then run `node read.mjs <identity-id>` to see its tabs. Add the tab ID to read its heading.
 
 ```js
 import { createClient } from '@leek-emperor/personae-mcp'
 
 const client = createClient({ clientName: 'Report reader' })
-const identity = 'work'
-await client.call('acquire_session', { identity, waitMs: 5000 })
-try {
-  await client.call('open_identity', { identity })
-  console.log(await client.call('snapshot', { identity }))
-} finally {
-  await client.call('release_session', { identity })
+const [identity, target] = process.argv.slice(2)
+
+if (!identity) {
+  console.table((await client.listIdentities()).map(({ id, name, isOpen }) => ({ id, name, isOpen })))
+} else {
+  await client.withSession(identity, async (session) => {
+    if (!target) {
+      console.table((await session.listTabs()).map(({ tabId, title }) => ({ tabId, title })))
+      return
+    }
+    const page = session.tab(target)
+    const heading = await page.getText({ ref: 'h1' })
+    console.log(heading)
+  })
 }
 ```
 
-Use one client per independent task. Calls return the desktop's JSON result. The optional third argument accepts `{ signal }`. Cancellation interrupts remaining plan steps. An action already dispatched may still complete. Check its receipt and the page before continuing.
+The same example works in a TypeScript `.mts` file. For CommonJS, use `const { createClient } = require('@leek-emperor/personae-mcp')` and wrap asynchronous work in an async function.
+
+| Scope | Example | Lifetime |
+| --- | --- | --- |
+| Client | `client.doctor()`, `client.parallel(input)`, `client.runScenario(input)` | Keep one client per task, including status and cancellation calls. |
+| Session | `session.openIdentity()`, `session.listTabs()`, `session.runSkill({ skillId })` | `withSession` acquires one identity and releases it when the callback settles. |
+| Tab | `page.snapshot()`, `page.batch(commands)`, `page.plan({ commands })`, `page.watch({ limit: 3 })` | Bound to a specific target inside the session. Closing that tab invalidates the handle. |
+
+Every catalog command has a camelCase method. For example, `client.listIdentities()` and `client.call('list_identities')` are equivalent. Arguments use the same keys as MCP. Pass `{ signal }` after the arguments to cancel. For a custom local profile, pass `bridgeFile` to `createClient` instead of changing the process environment.
+
+```ts
+import { createClient, PersonaeError, type BrowserTab } from '@leek-emperor/personae-mcp'
+
+async function readReport(page: BrowserTab) {
+  const result = await page.plan({
+    commands: [
+      { name: 'get_text', args: { ref: 'h1' }, as: 'title' },
+      { name: 'get_url', as: 'url' }
+    ]
+  })
+  if (result.state !== 'done') throw Error(result.reason ?? result.state)
+  return result.data
+}
+
+const client = createClient()
+try {
+  const report = await client.withSession('work', (session) => readReport(session.tab('tab-12')))
+  console.log(report.title)
+} catch (error) {
+  if (error instanceof PersonaeError) console.error(error.code, error.hint)
+  throw error
+}
+```
+
+Replace both example IDs. Use `withSession` for single-identity work. A direct client call such as `client.openIdentity({ identity })` can acquire its own lease. Release that lease with `client.releaseSession({ identity })` before starting a scoped session. Never retry an interrupted write without checking its receipt and page state.
 
 ## Workflow guide
 

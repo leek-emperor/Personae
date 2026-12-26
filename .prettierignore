@@ -4,3 +4,6 @@ pnpm-lock.yaml
 LICENSE.md
 tsconfig.json
 tsconfig.*.json
+
+packages/personae-mcp/*.d.mts
+packages/personae-mcp/client.mjs

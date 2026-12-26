@@ -30,7 +30,7 @@ macOS 安装包采用临时签名，未经 Apple 公证。Windows 安装包未�
 
 - **本机接入**支持 Codex、Claude Code、OpenClaw、Hermes Agent、Cursor、Kimi Code CLI、Google Antigravity、GitHub Copilot CLI、VS Code Copilot、Qwen Code、Dsh、pi 和 OpenCode。其他 stdio 客户端可复制通用 JSON。
 - **OpenClaw 远程网关**需要先配对本机节点。选择「远程网关 · 只读」，在本机执行 `openclaw node restart`。该入口仅提供连接检查和身份列表，返回 ID、名称与打开状态。
-- **自行开发**可以使用 [Python SDK](packages/personae-python/README.md) 或 [5 组框架示例](examples/harnesses/README.md)。开发分支请使用仓库内配套的 MCP 和 CLI。
+- **自行开发**可以使用 [JavaScript / TypeScript SDK](packages/personae-mcp/README.md#javascript-and-typescript-sdk)、[Python SDK](packages/personae-python/README.md) 或 [5 组框架示例](examples/harnesses/README.md)。开发分支请使用仓库内配套的 MCP 和 CLI。
 
 ```sh
 node packages/personae-mcp/cli.mjs --help
@@ -39,6 +39,31 @@ node packages/personae-mcp/cli.mjs schema click
 # MCP stdio
 node scripts/mcp-server.mjs
 ```
+
+## JavaScript / TypeScript SDK
+
+在仓库根目录执行 `npm run sdk:pack`，把生成的安装包放到自己的 Node.js 项目中，运行 `npm install ./leek-emperor-personae-mcp-0.5.0.tgz`。建议使用 Node.js 22.13+。类型声明随包提供，无需单独启动 MCP 服务。
+
+```js
+import { createClient } from '@leek-emperor/personae-mcp'
+
+const client = createClient()
+console.table(await client.listIdentities())
+
+// 换成已授权的身份 ID。通过 session.listTabs() 查看实际标签页 ID。
+await client.withSession('work', async (session) => {
+  const page = session.tab('tab-12')
+  const result = await page.plan({
+    commands: [
+      { name: 'get_text', args: { ref: 'h1' }, as: 'title' },
+      { name: 'get_url', as: 'url' }
+    ]
+  })
+  if (result.state === 'done') console.log(result.data.title)
+})
+```
+
+`withSession` 结束时会释放身份。多个身份执行相同流程用 `client.parallel()`，不同角色接力用 `client.runScenario()`。原来的 `client.call()` 仍然可用。
 
 ## 工作方式
 
