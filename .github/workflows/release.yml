@@ -25,6 +25,10 @@ on:
         description: Mark as prerelease
         type: boolean
         default: false
+      sign:
+        description: Sign installers and notarize the Mac app (requires signing secrets)
+        type: boolean
+        default: false
       publish_mcp:
         description: Also publish the MCP package to npm and registries
         type: boolean
@@ -85,11 +89,56 @@ jobs:
       # electron-builder downloads its own distribution. No development runtime needed.
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Package installer
+        if: ${{ !inputs.sign }}
         env:
           ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
           ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/builder-cache
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: pnpm run ${{ runner.os == 'macOS' && 'build:mac dmg --arm64' || 'build:win nsis --x64' }} --publish never
+      - name: Build for signing
+        if: inputs.sign
+        run: pnpm run build:app
+      - name: Sign and notarize macOS
+        if: inputs.sign && runner.os == 'macOS'
+        env:
+          ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+          ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/builder-cache
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${CSC_LINK:?}" "${CSC_KEY_PASSWORD:?}" "${APPLE_ID:?}" "${APPLE_TEAM_ID:?}" "${APPLE_APP_SPECIFIC_PASSWORD:?}"
+          # Keep the ad-hoc defaults for developer builds.
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'
+          import YAML from 'yaml'
+          const path = 'electron-builder.yml'
+          const config = YAML.parse(fs.readFileSync(path, 'utf8'))
+          delete config.mac.identity
+          config.mac.notarize = true
+          config.forceCodeSigning = true
+          fs.writeFileSync(path, YAML.stringify(config))
+          JS
+          pnpm exec electron-builder --mac dmg --arm64 --publish never
+          codesign --verify --deep --strict dist/mac-arm64/Personae.app
+          xcrun stapler validate dist/mac-arm64/Personae.app
+      - name: Sign Windows installer
+        if: inputs.sign && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+          ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/builder-cache
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if (!$env:WIN_CSC_LINK -or !$env:WIN_CSC_KEY_PASSWORD) { throw 'Missing Windows signing credentials' }
+          pnpm exec electron-builder --win nsis --x64 --publish never --config.forceCodeSigning=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $signature = Get-AuthenticodeSignature -FilePath dist/Personae-windows-x64-setup.exe
+          if ($signature.Status -ne 'Valid') { throw 'Invalid installer signature' }
       - uses: actions/upload-artifact@v4
         with:
           name: installer-${{ runner.os }}
@@ -117,6 +166,7 @@ jobs:
           TAG: v${{ needs.build.outputs.version }}
           DRAFT: ${{ inputs.draft }}
           PRERELEASE: ${{ inputs.prerelease }}
+          SIGNED: ${{ inputs.sign }}
         run: |
           mac=Personae-mac-arm64.dmg
           win=Personae-windows-x64-setup.exe
@@ -129,12 +179,16 @@ jobs:
             flags+=(--latest)
           fi
           base="https://github.com/$GH_REPO/releases/download/$TAG"
+          signing="macOS builds are ad-hoc signed and not notarized. Windows builds are unsigned."
+          if [[ "$SIGNED" == true ]]; then
+            signing="The macOS application is signed and notarized. The Windows installer is signed."
+          fi
           cat > notes.md <<EOF
           ## Download · 下载
           - [macOS · Apple Silicon (DMG)]($base/$mac)
           - [Windows · x64 (EXE)]($base/$win)
 
-          macOS builds are ad-hoc signed and not notarized. Windows builds are unsigned.
+          $signing
           EOF
           gh release create "$TAG" "installers/$mac" "installers/$win" --notes-file notes.md "${flags[@]}"
 

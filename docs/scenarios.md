@@ -27,3 +27,14 @@
 - Recordings are sampled browser frames, not a full desktop video. Up to four runs are retained in memory, each limited to 400 frames or 24 MiB. Older frames may roll off. Receipts expire after 15 minutes. Export before quitting.
 - HTML includes available screenshots. WebM replays sampled frames with compressed idle gaps. Markdown and JSON include step metadata only. Review all exports for sensitive information. Never enter real passwords or payment details in a demo.
 - 浏览器截图可能包含页面隐私，开启前请检查目标。导出场景会将身份替换为占位绑定，导入后需要重新绑定。共享前仍要检查路径、选择器、步骤名称和描述。导入文件不会自动运行。
+
+## Release configuration · 签名打包
+
+The manual **Build & Release** workflow includes an opt-in **Sign installers and notarize the Mac app** switch. Use a trusted release commit. Set repository or organization secrets for the platforms you select. No signing material belongs in Git, exported scenarios, or logs.
+
+| Platform | Signing credentials |
+| --- | --- |
+| macOS | `MAC_CSC_LINK` (base64 Developer ID Application P12), `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_SPECIFIC_PASSWORD` |
+| Windows | `WIN_CSC_LINK` (base64 Authenticode PFX), `WIN_CSC_KEY_PASSWORD` |
+
+Enable signing and disable release publication to validate packaging first. Missing credentials, invalid signatures or a missing macOS notarization ticket fail the signed job. Ordinary development builds and automatic release branch pushes retain the previous ad-hoc macOS and unsigned Windows behavior.
