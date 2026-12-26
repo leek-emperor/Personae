@@ -1,49 +1,14 @@
-import { clientProfiles, inspectClients } from './mcp-clients'
-import type { ExtraClient } from '../preload/types'
-import type { InstallResult } from '../preload/types'
-import { randomUUID } from 'crypto'
+import { clientProfiles, type HarnessAdapter } from './mcp-clients'
+import type { Host, HostInfo, InstallResult, McpSetupInfo, SetupTarget } from '../preload/types'
+import { createHash, randomUUID } from 'node:crypto'
 import { app } from 'electron'
-import { delimiter, dirname, join } from 'path'
+import { delimiter, dirname, join } from 'node:path'
 import { execFile } from 'node:child_process'
-import { existsSync } from 'fs'
-import { readFile, writeFile, mkdir, rename, rm, lstat } from 'fs/promises'
-import { homedir } from 'os'
+import { existsSync } from 'node:fs'
+import { readFile, writeFile, mkdir, rename, rm, lstat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { agentBrowserPath, bridgeFilePath } from './agent-bridge'
 import { spliceTomlSection } from './toml'
-
-/**
- * 零依赖的 agent 接入配置。
- *
- * 核心问题：用户装了 codex，但机器上可能**没有 Node**，也没有 agent-browser。
- *
- * 两个依赖各自的解法：
- *   1. agent-browser  → 已捆绑在 resources/bin/，路径由 agentBrowserPath() 给出
- *   2. MCP 脚本的运行时 → 用 Electron 自带的 Node（ELECTRON_RUN_AS_NODE=1），
- *      即 process.execPath 本身就是一个完整的 Node 22 运行时，用户无需另装
- *
- * 于是 codex 的配置写成：
- *   command = "<app 的 Electron 可执行文件>"
- *   args    = ["<mcp-server.mjs 绝对路径>"]
- *   env     = { ELECTRON_RUN_AS_NODE = "1" }
- */
-
-export type McpSetupInfo = {
-  /** 用作 command 的可执行文件（打包后即 app 自身的二进制） */
-  nodeRuntime: string
-  /** MCP 脚本绝对路径 */
-  scriptPath: string
-  /** 捆绑的 agent-browser 路径 */
-  agentBrowser: string
-  /** codex 配置文件路径 */
-  codexConfigPath: string
-  /** 要写入的 TOML 片段 */
-  codexToml: string
-  /** claude code 的等价命令 */
-  claudeConfigPath: string
-  claudeCommand: string
-  /** 脚本是否就位 */
-  scriptExists: boolean
-}
 
 const SERVER_KEY = 'personae'
 
@@ -86,17 +51,11 @@ export function codexConfigPath(): string {
   return join(codexHome, 'config.toml')
 }
 
-function tomlEscape(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-}
-
-export function buildCodexToml(): string {
-  const runtime = tomlEscape(nodeRuntimePath())
-  const script = tomlEscape(mcpScriptPath())
+function buildCodexToml(runtime: string, script: string): string {
   return [
     `[mcp_servers.${SERVER_KEY}]`,
-    `command = "${runtime}"`,
-    `args = ["${script}"]`,
+    `command = ${JSON.stringify(runtime)}`,
+    `args = [${JSON.stringify(script)}]`,
     `startup_timeout_sec = 20`,
     `tool_timeout_sec = 120`,
     ``,
@@ -106,181 +65,41 @@ export function buildCodexToml(): string {
   ].join('\n')
 }
 
-export function getMcpSetupInfo(): McpSetupInfo {
-  const script = mcpScriptPath()
-  const runtime = nodeRuntimePath()
-  const quote = (value: string): string =>
-    process.platform === 'win32'
-      ? JSON.stringify(value).replaceAll('\\\\', '\\')
-      : "'" + value.replaceAll("'", "'\\''") + "'"
-  return {
-    nodeRuntime: runtime,
-    scriptPath: script,
-    agentBrowser: agentBrowserPath(),
-    codexConfigPath: codexConfigPath(),
-    codexToml: buildCodexToml(),
-    claudeConfigPath: claudeConfigPath(),
-    claudeCommand: `claude mcp add --scope user ${SERVER_KEY} --env ELECTRON_RUN_AS_NODE=1 -- ${quote(runtime)} ${quote(script)}`,
-    scriptExists: existsSync(script)
-  }
+// Recognize the exact template, including after the app moves. Leave unrelated
+// or customized sections intact so that removal cannot orphan extra TOML keys.
+function managedCodexBlock(raw: string): string | undefined {
+  const start = raw.search(/^\[mcp_servers\.personae\]\r?$/m)
+  if (start < 0) return
+  const section = raw.slice(start)
+  const [, command, args] = section.split(/\r?\n/, 3)
+  if (!command?.startsWith('command = ') || !args?.startsWith('args = ')) return
+  const runtime = JSON.parse(command.slice(10))
+  const [script] = JSON.parse(args.slice(7))
+  if (
+    typeof runtime !== 'string' ||
+    typeof script !== 'string' ||
+    !/[\\/]mcp-server\.mjs$/.test(script)
+  )
+    return
+  const block = buildCodexToml(runtime, script).replaceAll(
+    '\n',
+    section.startsWith('[mcp_servers.personae]\r\n') ? '\r\n' : '\n'
+  )
+  if (!section.startsWith(block)) return
+  const rest = section
+    .slice(block.length)
+    .split(/\r?\n/)
+    .find((line) => line.trim() && !line.trim().startsWith('#'))
+  if (rest && (!rest.trim().startsWith('[') || rest.trim().startsWith('[mcp_servers.personae.')))
+    return
+  return block
 }
 
-/**
- * 把配置写入 codex 的 config.toml。
- *
- * 幂等：若已存在同名 server 段，整段替换而不是重复追加。
- * 写入前备份原文件，避免破坏用户既有配置。
- */
-export function installCodexConfig(): Promise<InstallResult> {
-  return install(codexConfigPath(), (raw) => {
-    const block = buildCodexToml()
-    if (matchesCodex(raw) && !LEGACY_SERVER_KEYS.some((k) => raw.includes(`[mcp_servers.${k}]`)))
-      return raw
-    for (const key of LEGACY_SERVER_KEYS) raw = spliceTomlSection(raw, key, null)
-    const next = spliceTomlSection(raw, SERVER_KEY, block)
-    if (next !== raw || matchesCodex(raw)) return next
-    if (/^\s*\[\s*mcp_servers\s*\.\s*["']?personae["']?\s*[.\]]/m.test(raw)) {
-      throw Error('Custom personae section detected. Merge the TOML snippet manually.')
-    }
-    return (raw.trim() ? raw.trimEnd() + '\n\n' : '') + block + '\n'
-  })
-}
+const quote = (value: string): string =>
+  process.platform === 'win32'
+    ? JSON.stringify(value).replaceAll('\\\\', '\\')
+    : "'" + value.replaceAll("'", "'\\''") + "'"
 
-function matchesCodex(raw: string): boolean {
-  return raw.replace(/\r\n/g, '\n').includes(buildCodexToml())
-}
-
-export async function isCodexConfigured(): Promise<boolean> {
-  try {
-    return matchesCodex(await readFile(codexConfigPath(), 'utf8'))
-  } catch {
-    return false
-  }
-}
-
-function claudeConfigPath(): string {
-  return join(process.env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json')
-}
-
-function claudeServer(): {
-  type: string
-  command: string
-  args: string[]
-  env: Record<string, unknown>
-} {
-  return {
-    type: 'stdio',
-    command: nodeRuntimePath(),
-    args: [mcpScriptPath()],
-    env: { ELECTRON_RUN_AS_NODE: '1' }
-  }
-}
-
-function object(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw Error('Invalid Claude Code configuration')
-  return value as Record<string, unknown>
-}
-
-function configureClaude(raw: string): string {
-  const config = object(JSON.parse(raw))
-  const servers = config.mcpServers === undefined ? {} : object(config.mcpServers)
-  const current = servers[SERVER_KEY]
-  const desired = claudeServer()
-  if (current !== undefined) {
-    const old = object(current)
-    const env = old.env === undefined ? {} : object(old.env)
-    if (
-      (old.type ?? 'stdio') === 'stdio' &&
-      old.command === desired.command &&
-      JSON.stringify(old.args) === JSON.stringify(desired.args) &&
-      env.ELECTRON_RUN_AS_NODE === '1'
-    )
-      return raw
-    desired.env = { ...env, ...desired.env }
-  }
-  config.mcpServers = { ...servers, [SERVER_KEY]: desired }
-  return JSON.stringify(config, null, 2) + '\n'
-}
-
-export async function isClaudeConfigured(): Promise<boolean> {
-  try {
-    const raw = await readFile(claudeConfigPath(), 'utf8')
-    return configureClaude(raw) === raw
-  } catch {
-    return false
-  }
-}
-
-export function installClaudeConfig(): Promise<InstallResult> {
-  return install(claudeConfigPath(), configureClaude, '{}')
-}
-
-async function install(
-  path: string,
-  update: (raw: string) => string,
-  initial = ''
-): Promise<InstallResult> {
-  const temp = path + '.tmp-' + randomUUID()
-  try {
-    if (!existsSync(mcpScriptPath())) throw Error('Missing Personae MCP server')
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-    let raw: string | undefined
-    try {
-      if (!(await lstat(path)).isFile()) throw Error('Please configure linked files manually')
-      raw = await readFile(path, 'utf8')
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-    }
-    const next = update(raw ?? initial)
-    if (raw === next) return { ok: true, path, action: 'unchanged' }
-    const options = { flag: 'wx', mode: 0o600 }
-    if (raw === undefined) {
-      await writeFile(path, next, options)
-      return { ok: true, path, action: 'created' }
-    }
-    const backup = path + '.bak-' + Date.now()
-    await writeFile(backup, raw, options)
-    await writeFile(temp, next, options)
-    if ((await readFile(path, 'utf8')) !== raw)
-      throw Error('Configuration changed during setup. Try again.')
-    await rename(temp, path)
-    return { ok: true, path, action: 'updated', backup }
-  } catch (e) {
-    return {
-      ok: false,
-      path,
-      action: 'unchanged',
-      error: e instanceof Error ? e.message : String(e)
-    }
-  } finally {
-    await rm(temp, { force: true }).catch(() => {})
-  }
-}
-
-export function extraClientInfo(): ReturnType<typeof inspectClients> {
-  return inspectClients(clientProfiles(nodeRuntimePath(), mcpScriptPath()))
-}
-export function installClient(key: ExtraClient): Promise<InstallResult> {
-  const profiles = clientProfiles(nodeRuntimePath(), mcpScriptPath())
-  if (!Object.hasOwn(profiles, key)) throw Error('Unsupported MCP client')
-  const profile = profiles[key]
-  return install(profile.path, profile.update, profile.initial)
-}
-
-type Host = 'codex' | 'claude' | ExtraClient
-function skillPath(key: Host): string {
-  const home = homedir()
-  const folder = {
-    claude: process.env.CLAUDE_CONFIG_DIR || join(home, '.claude'),
-    codex: join(home, '.agents'),
-    dsh: process.env.DSH_HOME || join(home, '.dsh'),
-    pi: process.env.PI_CODING_AGENT_DIR || join(home, '.pi', 'agent'),
-    opencode: join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode')
-  }
-  if (!Object.hasOwn(folder, key)) throw Error('Unsupported client')
-  return join(folder[key], 'skills', 'personae', 'SKILL.md')
-}
 function bundledSkill(): Promise<string> {
   return readFile(
     join(
@@ -293,17 +112,173 @@ function bundledSkill(): Promise<string> {
   )
 }
 
-export async function inspectHosts(): Promise<
-  Record<Host, { detected: boolean; skill: boolean; path: string }>
-> {
-  const profiles = clientProfiles(nodeRuntimePath(), mcpScriptPath())
-  const files = {
-    codex: codexConfigPath(),
-    claude: claudeConfigPath(),
-    dsh: profiles.dsh.path,
-    pi: profiles.pi.path,
-    opencode: profiles.opencode.path
+function adapters(): Record<Host, HarnessAdapter> {
+  const command = nodeRuntimePath()
+  const script = mcpScriptPath()
+  const toml = buildCodexToml(command, script)
+  const profiles = clientProfiles(command, script)
+  return {
+    codex: {
+      bin: 'codex',
+      path: codexConfigPath(),
+      initial: '',
+      snippet: toml,
+      skillPath: join(homedir(), '.agents', 'skills', 'personae', 'SKILL.md'),
+      update(raw) {
+        for (const key of LEGACY_SERVER_KEYS) raw = spliceTomlSection(raw, key, null)
+        const previous = managedCodexBlock(raw)
+        if (previous)
+          return raw.replace(previous, () =>
+            toml.replaceAll('\n', previous.includes('\r\n') ? '\r\n' : '\n')
+          )
+        if (/^\s*\[\s*mcp_servers\s*\.\s*["']?personae["']?\s*[.\]]/m.test(raw))
+          throw Error('Custom personae section detected. Merge the TOML snippet manually.')
+        return (raw.trim() ? raw.trimEnd() + '\n\n' : '') + toml + '\n'
+      },
+      remove: (raw) => raw.replace(managedCodexBlock(raw) ?? '', '')
+    },
+    ...profiles,
+    claude: {
+      ...profiles.claude,
+      snippet: `claude mcp add --scope user personae --env ELECTRON_RUN_AS_NODE=1 -- ${quote(command)} ${quote(script)}`
+    }
   }
+}
+
+const digest = (value: string): string => createHash('sha256').update(value).digest('hex')
+const fingerprint = (value: string | undefined): string =>
+  value === undefined ? 'missing' : digest(value)
+
+async function readLocal(path: string): Promise<string | undefined> {
+  try {
+    if (!(await lstat(path)).isFile()) throw Error('Please configure linked files manually')
+    return await readFile(path, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw e
+  }
+}
+
+// Backups may contain unrelated account credentials. Keep them outside skill
+// search paths, and accept only the exact before/after pair for this host.
+function receiptPath(key: Host, kind: SetupTarget, path: string): string {
+  return join(app.getPath('userData'), 'mcp-backups', key + '-' + kind + '-' + digest(path))
+}
+async function recovery(receipt: string, current: string | undefined): Promise<string | undefined> {
+  const record = await readLocal(receipt)
+  if (!record) return
+  const [after, before] = record.split('\n')
+  if (after !== fingerprint(current) || !/^[a-f0-9]{64}$/.test(before)) return
+  const backup = await readLocal(join(dirname(receipt), before + '.bak'))
+  if (backup !== undefined && digest(backup) === before) return backup
+  return undefined
+}
+
+const privateFile = { flag: 'wx', mode: 0o600 }
+async function replace(
+  path: string,
+  current: string | undefined,
+  next: string | undefined
+): Promise<void> {
+  if (current === undefined && next !== undefined) {
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    await writeFile(path, next, privateFile)
+    return
+  }
+  const temp = path + '.tmp-' + randomUUID()
+  try {
+    if (next !== undefined) await writeFile(temp, next, privateFile)
+    if ((await readLocal(path)) !== current)
+      throw Error('File changed during setup. Refresh and try again.')
+    if (next === undefined) await rm(path)
+    else await rename(temp, path)
+  } finally {
+    await rm(temp, { force: true }).catch(() => {})
+  }
+}
+
+async function backupBefore(
+  receipt: string,
+  raw: string,
+  next: string | undefined
+): Promise<string> {
+  await mkdir(dirname(receipt), { recursive: true, mode: 0o700 })
+  const before = digest(raw)
+  const path = join(dirname(receipt), before + '.bak')
+  const previous = await readLocal(path)
+  if (previous === undefined) await writeFile(path, raw, privateFile)
+  else if (previous !== raw) throw Error('Invalid configuration backup')
+  await replace(receipt, await readLocal(receipt), fingerprint(next) + '\n' + before)
+  return path
+}
+
+const changing = new Set<string>()
+export async function changeHost(
+  key: Host,
+  kind: SetupTarget,
+  op: 'install' | 'remove' | 'restore'
+): Promise<InstallResult> {
+  const profiles = adapters()
+  if (
+    typeof key !== 'string' ||
+    !Object.hasOwn(profiles, key) ||
+    (kind !== 'config' && kind !== 'skill')
+  )
+    throw Error('Unsupported MCP client')
+  const profile = profiles[key]
+  const path = kind === 'skill' ? profile.skillPath : profile.path
+  if (!path) throw Error('Unsupported setup target')
+  if (changing.has(path)) throw Error('Setup in progress')
+  changing.add(path)
+  try {
+    const raw = await readLocal(path)
+    const receipt = receiptPath(key, kind, path)
+    let next: string | undefined
+    if (op === 'restore') {
+      next = await recovery(receipt, raw)
+      if (next === undefined)
+        throw Error('Backup unavailable or file changed. Refresh and check your configuration.')
+    } else if (op === 'remove') {
+      if (raw === undefined) return { ok: true, path, action: 'unchanged' }
+      if (kind === 'skill' ? raw !== (await bundledSkill()) : profile.update(raw) !== raw)
+        throw Error('The installed entry has changed. Check your configuration.')
+      next = kind === 'skill' ? undefined : profile.remove(raw)
+    } else {
+      if (!existsSync(mcpScriptPath())) throw Error('Missing Personae MCP server')
+      next = kind === 'skill' ? await bundledSkill() : profile.update(raw ?? profile.initial)
+    }
+    if (raw === next) return { ok: true, path, action: 'unchanged' }
+    const backup = raw === undefined ? undefined : await backupBefore(receipt, raw, next)
+    await replace(path, raw, next)
+    if (op === 'restore' || raw === undefined) await rm(receipt, { force: true }).catch(() => {})
+    const action =
+      op === 'remove'
+        ? 'removed'
+        : op === 'restore'
+          ? 'restored'
+          : raw === undefined
+            ? 'created'
+            : 'updated'
+    return { ok: true, path, action, backup }
+  } catch (e) {
+    return {
+      ok: false,
+      path,
+      action: 'unchanged',
+      error:
+        e instanceof SyntaxError
+          ? 'Invalid client configuration'
+          : e instanceof Error
+            ? e.message
+            : String(e)
+    }
+  } finally {
+    changing.delete(path)
+  }
+}
+
+export async function getMcpSetupInfo(): Promise<McpSetupInfo> {
+  const profiles = adapters()
   const roots = [
     ...new Set([
       ...(process.env.PATH ?? '').split(delimiter),
@@ -313,23 +288,57 @@ export async function inspectHosts(): Promise<
     ])
   ].filter(Boolean)
   const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : ['']
-  const skill = await bundledSkill().catch(() => null)
+  const source = await bundledSkill().catch(() => undefined)
   const entries = await Promise.all(
-    (Object.keys(files) as Host[]).map(async (key) => {
-      const path = skillPath(key)
+    (Object.keys(profiles) as Host[]).map(async (key) => {
+      const { path: configPath, skillPath: path, bin, snippet, update } = profiles[key]
+      const [config, skillFile] = await Promise.all([
+        readLocal(configPath).catch(() => undefined),
+        path ? readLocal(path).catch(() => undefined) : undefined
+      ])
+      const [canRestore, canRestoreSkill] = await Promise.all([
+        recovery(receiptPath(key, 'config', configPath), config)
+          .then((v) => v !== undefined)
+          .catch(() => false),
+        path
+          ? recovery(receiptPath(key, 'skill', path), skillFile)
+              .then((v) => v !== undefined)
+              .catch(() => false)
+          : false
+      ])
+      let installed = false
+      try {
+        installed = config !== undefined && update(config) === config
+      } catch {
+        // Surface syntax problems on explicit setup, without sending the user's file to the UI.
+      }
+      const skill = !!source && skillFile === source
       const detected =
-        existsSync(files[key]) ||
-        roots.some((root) => extensions.some((ext) => existsSync(join(root, key + ext))))
-      const installed = !!skill && (await readFile(path, 'utf8').catch(() => '')) === skill
-      return [key, { detected, skill: installed, path }] as const
+        config !== undefined ||
+        roots.some((root) => extensions.some((ext) => existsSync(join(root, bin + ext))))
+      const state: HostInfo = {
+        detected,
+        skill,
+        path,
+        configPath,
+        installed,
+        snippet,
+        canRestore,
+        canRestoreSkill,
+        canRemoveSkill: skill
+      }
+      return [key, state] as const
     })
   )
-  return Object.fromEntries(entries) as Awaited<ReturnType<typeof inspectHosts>>
-}
-
-export async function installHostSkill(key: Host): Promise<InstallResult> {
-  const source = await bundledSkill()
-  return install(skillPath(key), () => source)
+  return {
+    nodeRuntime: nodeRuntimePath(),
+    scriptPath: mcpScriptPath(),
+    scriptExists: existsSync(mcpScriptPath()),
+    agentBrowser: agentBrowserPath(),
+    skillText: source,
+    customSnippet: profiles.claude.update('{}').trim(),
+    hosts: Object.fromEntries(entries) as Record<Host, HostInfo>
+  }
 }
 
 // Probe the shipped stdio server in its own process with the same environment

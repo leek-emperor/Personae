@@ -68,6 +68,23 @@ try {
     })
   )
   assert.equal(JSON.parse(rpc.result.content[0].text).length, 2)
+  // A paired remote node must not receive page URLs or invoke automation directly.
+  const discovery = execFileSync(process.execPath, ['scripts/mcp-server.mjs', '--discovery-only'], {
+    encoding: 'utf8',
+    input:
+      [
+        request,
+        { ...request, id: 2, params: { name: 'open_identity', arguments: { identity: 'a' } } }
+      ]
+        .map((packet) => JSON.stringify(packet))
+        .join('\n') + '\n'
+  })
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  assert.equal(discovery.find((packet) => packet.id === 2).error.code, -32602)
+  const visible = JSON.parse(discovery.find((packet) => packet.id === 1).result.content[0].text)
+  assert.deepEqual(Object.keys(visible[0]).sort(), ['id', 'isOpen', 'name'])
   const agent = createClient(),
     other = createClient()
   const call = (name, args = {}) => agent.call(name, { identity: 'a', ...args })

@@ -1,12 +1,12 @@
 # Personae 开发约定
 
-Personae 为 Codex 和 Claude Code 提供可接管的浏览器。模型调用和任务规划留在外部客户端，桌面端负责身份隔离、授权、执行和录制。
+Personae 为外部 Agent 提供可接管的浏览器。模型调用和任务规划留在外部客户端，桌面端负责身份隔离、授权、执行和录制。
 
 ## 修改入口
 
 - **外部命令**：在 `packages/personae-mcp/catalog.mjs` 定义参数，MCP、CLI、SDK 和本地桥接共用这份契约。桌面执行从 `src/main/runtime.ts` 的 `dispatch` 进入。修改契约后运行 `npm run mcp:sync` 和 `npm run mcp:check`，检查生成差异。不要手改 `client.d.mts`。
 - **桌面控制**：权限、人工接管、录制管理等本地操作留在主进程。新增 IPC 时同步 `src/preload/index.ts` 和 `src/preload/types.ts`，不要把本地控制加入外部命令目录。
-- **客户端接入**：配置写入集中在 `src/main/mcp-setup.ts`。保留其他配置，变更前备份，重复配置应无变化。验证时将 `CODEX_HOME` 和 `CLAUDE_CONFIG_DIR` 指向临时目录。
+- **客户端接入**：配置格式和路径见 `src/main/mcp-clients.ts`，文件写入集中在 `src/main/mcp-setup.ts`。保留其他配置，变更前备份，重复配置应无变化。验证时隔离用户目录和各客户端的配置路径。
 
 ## 执行边界
 

@@ -1,6 +1,6 @@
 import { scenario } from './scenario'
 import { teaching } from './teaching'
-import type { ExtraClient } from './types'
+import type { Host, SetupTarget } from './types'
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
@@ -30,12 +30,11 @@ const api = {
   },
   mcp: {
     info: () => ipcRenderer.invoke('mcp:info'),
-    installSkill: (key: ExtraClient | 'codex' | 'claude') =>
-      ipcRenderer.invoke('mcp:installSkill', key),
+    installSkill: (key: Host) => ipcRenderer.invoke('mcp:installSkill', key),
     verify: () => ipcRenderer.invoke('mcp:verify'),
-    installClient: (key: ExtraClient) => ipcRenderer.invoke('mcp:installClient', key),
-    installClaude: () => ipcRenderer.invoke('mcp:installClaude'),
-    installCodex: () => ipcRenderer.invoke('mcp:installCodex')
+    installClient: (key: Host) => ipcRenderer.invoke('mcp:installClient', key),
+    remove: (key: Host, kind: SetupTarget) => ipcRenderer.invoke('mcp:remove', key, kind),
+    restore: (key: Host, kind: SetupTarget) => ipcRenderer.invoke('mcp:restore', key, kind)
   },
   app: {
     setTheme: (theme: 'system' | 'dark' | 'light') => ipcRenderer.invoke('app:setTheme', theme),

@@ -322,10 +322,32 @@
 .setup .pick-client {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  align-items: center;
+  gap: 12px;
   border-bottom: 1px solid var(--line);
   padding-bottom: 16px;
   margin-bottom: 20px;
+}
+.setup .pick-client [data-slot='select-trigger'] {
+  width: min(238px, 100%);
+}
+.setup .pick-client [role='group'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg);
+  border-radius: 8px;
+}
+.setup .pick-client button.quiet {
+  padding: 5px 10px;
+}
+.setup h2 {
+  flex-wrap: wrap;
+}
+.setup > .note,
+.setup > .err {
+  margin-top: 12px;
 }
 .setup .pick-client [aria-pressed='true'] {
   background: var(--tint);

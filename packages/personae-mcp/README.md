@@ -4,7 +4,7 @@ All three clients use one command catalog and one local desktop connection. Inst
 
 ## MCP
 
-Select Codex, Claude Code, Dsh, pi or OpenCode in Connections and click Configure, or configure a stdio client with command `npx` and arguments `["-y", "@leek-emperor/personae-mcp"]`. Each process gets its own session. Run `doctor` once, then `list_identities`. The desktop mediates agent actions and human approvals.
+Select a [supported client](#desktop-setup) in Connections and click Configure, or configure a stdio client with command `npx` and arguments `["-y", "@leek-emperor/personae-mcp"]`. Each process gets its own session. Run `doctor` once, then `list_identities`. The desktop mediates agent actions and human approvals.
 
 ## Portable Agent Skill
 
@@ -196,14 +196,30 @@ For MCP hosts that refresh their tool list after notifications, set `PERSONAE_MC
 
 ### Desktop setup
 
-The app registers a user-scoped stdio server named `personae`. It uses the bundled runtime and backs up existing files before updating them. Codex uses `~/.codex/config.toml` or `$CODEX_HOME/config.toml`. Claude Code uses `~/.claude.json` or `$CLAUDE_CONFIG_DIR/.claude.json`. Keep backups private. Reconfigure after moving the app.
+The app registers a user-scoped stdio server named `personae`. It uses the bundled runtime and backs up existing files before updating them. Check the paths shown before installing. **Restore or remove** manages the server and Skill separately. Restore is available for the last backed-up change while the file still matches. Backups in Personae’s `mcp-backups` directory can contain other credentials. Keep them private. Reconfigure after moving the app.
 
-Restart the client. Inspect registration with `codex mcp get personae` or `claude mcp list` in a trusted project. To verify the live connection, ask the client to run `doctor` and `list_identities`. An empty list is valid. Model credentials stay with the external client.
+Restart the client. To verify the live connection, ask the client to run `doctor` and `list_identities`. An empty list is valid. Model credentials stay with the external client.
 
 | Client | Default configuration | Check |
 | --- | --- | --- |
+| Codex | `~/.codex/config.toml` | `codex mcp get personae` |
+| Claude Code | `~/.claude.json` | `claude mcp list` from a trusted project |
+| OpenClaw | `~/.openclaw/openclaw.json` | Settings → MCP |
+| Hermes Agent | `~/.hermes/config.yaml` | `hermes mcp test personae` |
+| Cursor | `~/.cursor/mcp.json` | Settings → Tools & MCP |
+| Kimi Code CLI | `~/.kimi-code/mcp.json` or the existing legacy `~/.kimi/mcp.json` | `/mcp` |
+| Google Antigravity | `~/.gemini/config/mcp_config.json` | `agy mcp list` |
+| GitHub Copilot CLI | `~/.copilot/mcp-config.json` | `copilot mcp list` |
+| VS Code Copilot | Shared Copilot configuration, or `Code/User/mcp.json` under the system application settings folder for legacy Local sessions | MCP: List Servers |
+| Qwen Code | `~/.qwen/settings.json` | `/mcp` |
 | DeepSeek Harness (Dsh web) | `~/.dsh/profiles/web/cordis.patch.yml` | Run `dsh web --dump-config` locally and check the `mcp-manager` entry, then restart `dsh web`. |
 | pi with built-in MCP | `~/.pi/agent/mcp.json` | Run `pi mcp list` and use `/reload` in existing sessions. |
 | OpenCode | `~/.config/opencode/opencode.json` or existing `opencode.jsonc` | Run `opencode mcp list`. |
 
-Close Dsh before setup. When editing manually, merge the Personae entry into the existing manager's servers to preserve other services. Keep configuration dumps private. The desktop respects `DSH_HOME`, `PI_CODING_AGENT_DIR`, `OPENCODE_CONFIG` and `XDG_CONFIG_HOME` from its own environment.
+Close Dsh before setup. When editing manually, merge the Personae entry into the existing manager's servers to preserve other services. Keep configuration dumps private. Paths follow environment settings available to the desktop process, including `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `DSH_HOME`, `PI_CODING_AGENT_DIR`, `OPENCODE_CONFIG`, `XDG_CONFIG_HOME`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW_STATE_DIR`, `HERMES_HOME`, `KIMI_CODE_HOME` and `COPILOT_HOME`.
+
+For another local client, choose **Other MCP client** and copy the JSON. You can also copy the setup prompt or the bundled `SKILL.md`. Keep the command, arguments and environment together. In a remote editor, the stdio process needs to run on the computer hosting Personae. Never copy the bridge token or forward debugging ports.
+
+#### OpenClaw node
+
+For a trusted, already paired [node host](https://docs.openclaw.ai/nodes/mcp-and-skills), select **Remote gateway · Read-only** on the Personae computer. Restart the node with `openclaw node restart`. This creates a separate `nodeHost.mcp.servers.personae` entry. The launcher passes `--discovery-only`, so only `doctor` and `list_identities` are callable through that entry. The latter returns ID, name and open status. The setting does not restrict other entries or permissions you already granted to OpenClaw. Choose **Local** when the agent runs on this machine and needs browser actions.

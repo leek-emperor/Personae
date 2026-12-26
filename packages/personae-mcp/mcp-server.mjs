@@ -4,13 +4,18 @@ import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { createClient, catalog, diagnostic, version } from './client.mjs'
 
-const tools = catalog.map(({ name, description, inputSchema }) => ({
-  name,
-  description,
-  inputSchema
-}))
+// A node may forward these tools to a remote Gateway. Restrict both discovery
+// and invocation here even if the host ignores its own toolFilter.
+const discoveryOnly = process.argv.slice(2).includes('--discovery-only')
+const tools = catalog
+  .filter(({ name }) => !discoveryOnly || name === 'doctor' || name === 'list_identities')
+  .map(({ name, description, inputSchema }) => ({
+    name,
+    description,
+    inputSchema
+  }))
 // Keep the default list stable for clients without dynamic tool discovery.
-const compact = process.env.PERSONAE_MCP_PROFILE === 'compact'
+const compact = !discoveryOnly && process.env.PERSONAE_MCP_PROFILE === 'compact'
 const visible = new Set([
   'doctor',
   'list_identities',
@@ -48,11 +53,12 @@ async function handle({ id, method, params }) {
             : versions[0],
           capabilities: { tools: compact ? { listChanged: true } : {} },
           serverInfo: { name: 'personae', version },
-          instructions:
-            (compact
-              ? 'Call load_skill with section "scenario" for role handoffs, "parallel" for replicas or an exact tool name to reveal it. '
-              : '') +
-            'Run doctor once, then list_identities. Pin identity and target. Use act for one identity, parallel for one shared plan, run_scenario for different roles. Pair @eN with snapshotId. Release sessions. For help use load_skill with section "personae".'
+          instructions: discoveryOnly
+            ? 'Discovery only. Run doctor and list_identities. Page details and automation are unavailable.'
+            : (compact
+                ? 'Call load_skill with section "scenario" for role handoffs, "parallel" for replicas or an exact tool name to reveal it. '
+                : '') +
+              'Run doctor once, then list_identities. Pin identity and target. Use act for one identity, parallel for one shared plan, run_scenario for different roles. Pair @eN with snapshotId. Release sessions. For help use load_skill with section "personae".'
         }
       })
     }
@@ -70,10 +76,21 @@ async function handle({ id, method, params }) {
       const controller = new AbortController()
       pending.set(id, controller)
       try {
-        const data = await client.call(params.name, params.arguments ?? {}, {
+        let data = await client.call(params.name, params.arguments ?? {}, {
           signal: controller.signal
         })
         if (controller.signal.aborted) return
+        if (discoveryOnly) {
+          if (params.name === 'list_identities')
+            data = data.map(({ id, name, isOpen }) => ({ id, name, isOpen }))
+          else
+            data = {
+              connected: data.connected,
+              clientVersion: data.clientVersion,
+              desktopVersion: data.desktopVersion,
+              commands: tools.length
+            }
+        }
         if (compact && params.name === 'load_skill' && data?.tools) {
           const before = visible.size
           for (const tool of data.tools) visible.add(tool.name)

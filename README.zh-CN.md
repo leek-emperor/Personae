@@ -22,8 +22,15 @@ macOS 安装包采用临时签名，未经 Apple 公证。Windows 安装包未�
 
 运行后选择「体验多角色演示」→「运行演示」。商家、买家、客服使用临时身份操作本地虚拟订单，无需注册、模型或 API Key。「模拟故障」会在买家验收时发现退款未到账。试用后，可在「多角色场景」中新建场景并录制自己的流程。
 
-使用 Node 22+、pnpm 和图形桌面。执行 pnpm install、pnpm dev。添加身份并登录网站。在「连接与配置」选择 Codex、Claude Code、Dsh、pi 或 OpenCode，点击一键配置。保持 Personae 运行，重启所选客户端，复制验证提示词到新会话。配置完成后无需在 Personae 中填写模型密钥。分支开发期间优先用仓库内的客户端，已发布的旧版 npm 包不兼容新版桥接。
+使用 Node 22+、pnpm 和图形桌面。执行 `pnpm install` 和 `pnpm dev`。添加身份后在浏览器里登录网站。
 
+## 连接外部 Agent
+
+在「连接与配置」里选择[支持的 13 个客户端](packages/personae-mcp/README.md#desktop-setup)之一，点击一键配置，可同时安装 Skill。保持 Personae 运行，重启客户端，在新会话中粘贴验证提示词，确认它能返回可用身份数量。模型密钥由外部客户端管理。
+
+- **本机接入**支持 Codex、Claude Code、OpenClaw、Hermes Agent、Cursor、Kimi Code CLI、Google Antigravity、GitHub Copilot CLI、VS Code Copilot、Qwen Code、Dsh、pi 和 OpenCode。其他 stdio 客户端可复制通用 JSON。
+- **OpenClaw 远程网关**需要先配对本机节点。选择「远程网关 · 只读」，在本机执行 `openclaw node restart`。该入口仅提供连接检查和身份列表，返回 ID、名称与打开状态。
+- **自行开发**可以使用 [Python SDK](packages/personae-python/README.md) 或 [5 组框架示例](examples/harnesses/README.md)。开发分支请使用仓库内配套的 MCP 和 CLI。
 
 ```sh
 node packages/personae-mcp/cli.mjs --help

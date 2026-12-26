@@ -61,30 +61,46 @@ export type CdpTarget = {
   url: string
 }
 
-export type ExtraClient = 'dsh' | 'pi' | 'opencode'
-export type ClientSetup = { path: string; snippet: string; installed: boolean }
+export type ExtraClient =
+  | 'dsh'
+  | 'pi'
+  | 'opencode'
+  | 'openclaw'
+  | 'openclawNode'
+  | 'hermes'
+  | 'cursor'
+  | 'kimi'
+  | 'antigravity'
+  | 'copilot'
+  | 'vscode'
+  | 'qwen'
+export type Host = ExtraClient | 'codex' | 'claude'
+export type SetupTarget = 'config' | 'skill'
+export type HostInfo = {
+  detected: boolean
+  skill: boolean
+  path: string
+  configPath: string
+  installed: boolean
+  snippet: string
+  canRestore: boolean
+  canRestoreSkill: boolean
+  canRemoveSkill: boolean
+}
 export type McpSetupInfo = {
-  hosts: Record<
-    ExtraClient | 'codex' | 'claude',
-    { detected: boolean; skill: boolean; path: string }
-  >
-  clients: Record<ExtraClient, ClientSetup>
+  hosts: Record<Host, HostInfo>
+  customSnippet: string
+  skillText?: string
   nodeRuntime: string
   scriptPath: string
   agentBrowser: string
-  codexConfigPath: string
-  codexToml: string
-  claudeInstalled: boolean
-  claudeConfigPath: string
-  claudeCommand: string
   scriptExists: boolean
-  codexInstalled: boolean
 }
 
 export type InstallResult = {
   ok: boolean
   path: string
-  action: 'created' | 'updated' | 'unchanged'
+  action: 'created' | 'updated' | 'unchanged' | 'removed' | 'restored'
   backup?: string
   error?: string
 }
@@ -110,11 +126,11 @@ export type Api = {
   }
   mcp: {
     info: () => Promise<McpSetupInfo>
-    installSkill: (key: ExtraClient | 'codex' | 'claude') => Promise<InstallResult>
+    installSkill: (key: Host) => Promise<InstallResult>
     verify: () => Promise<{ desktop: string; client: string; scenario: boolean }>
-    installClient: (key: ExtraClient) => Promise<InstallResult>
-    installClaude: () => Promise<InstallResult>
-    installCodex: () => Promise<InstallResult>
+    installClient: (key: Host) => Promise<InstallResult>
+    remove: (key: Host, kind: SetupTarget) => Promise<InstallResult>
+    restore: (key: Host, kind: SetupTarget) => Promise<InstallResult>
   }
   app: {
     setTheme: (theme: 'system' | 'dark' | 'light') => Promise<void>

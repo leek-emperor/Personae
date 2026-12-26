@@ -19,18 +19,7 @@ import {
   bridgeFilePath,
   agentBrowserPath
 } from './agent-bridge'
-import {
-  getMcpSetupInfo,
-  extraClientInfo,
-  inspectHosts,
-  installHostSkill,
-  verifyMcp,
-  installClient,
-  installCodexConfig,
-  isCodexConfigured,
-  installClaudeConfig,
-  isClaudeConfigured
-} from './mcp-setup'
+import { getMcpSetupInfo, changeHost, verifyMcp } from './mcp-setup'
 
 // 必须在 app ready 之前开启 CDP —— 命令行 switch 只在启动时生效
 const debugPort = process.env.PERSONAE_DEBUG_CDP === '1'
@@ -152,27 +141,32 @@ function registerIpc(): void {
   })
 
   // ── MCP 一键配置：用户无需装 Node / agent-browser ──────────────
-  ipcMain.handle('mcp:info', async () => ({
-    ...getMcpSetupInfo(),
-    clients: await extraClientInfo(),
-    hosts: await inspectHosts(),
-    claudeInstalled: await isClaudeConfigured(),
-    codexInstalled: await isCodexConfigured()
-  }))
-
-  ipcMain.handle('mcp:installSkill', (event, key) => {
+  function requireDashboard(event: Electron.IpcMainInvokeEvent): void {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame)
       throw Error('LOCAL_ONLY')
-    return installHostSkill(key)
+  }
+  ipcMain.handle('mcp:info', (event) => {
+    requireDashboard(event)
+    return getMcpSetupInfo()
   })
   ipcMain.handle('mcp:verify', (event) => {
-    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame)
-      throw Error('LOCAL_ONLY')
+    requireDashboard(event)
     return verifyMcp()
   })
-  ipcMain.handle('mcp:installClient', (_event, key) => installClient(key))
-  ipcMain.handle('mcp:installClaude', () => installClaudeConfig())
-  ipcMain.handle('mcp:installCodex', () => installCodexConfig())
+  ipcMain.handle('mcp:installClient', (event, key) => {
+    requireDashboard(event)
+    return changeHost(key, 'config', 'install')
+  })
+  ipcMain.handle('mcp:installSkill', (event, key) => {
+    requireDashboard(event)
+    return changeHost(key, 'skill', 'install')
+  })
+  for (const operation of ['remove', 'restore'] as const) {
+    ipcMain.handle('mcp:' + operation, (event, key, kind) => {
+      requireDashboard(event)
+      return changeHost(key, kind, operation)
+    })
+  }
 
   // Keep the browser chrome in sync even when the dashboard is closed on macOS.
   let appearance: 'system' | 'dark' | 'light' = 'system'
