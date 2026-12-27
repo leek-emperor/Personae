@@ -7,3 +7,6 @@ tsconfig.*.json
 
 packages/personae-mcp/*.d.mts
 packages/personae-mcp/client.mjs
+
+bench/.venv/
+bench/results/

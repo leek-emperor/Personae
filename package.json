@@ -14,6 +14,7 @@
   },
   "scripts": {
     "format": "prettier --write .",
+    "bench": "python -m bench",
     "lint": "eslint --cache .",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",

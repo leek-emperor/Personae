@@ -22,3 +22,7 @@ resources/mcp-version.json
 skills-lock.json
 
 /leek-emperor-personae-mcp-*.tgz
+
+/bench/results/
+/bench/.venv/
+__pycache__/

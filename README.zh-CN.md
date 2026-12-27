@@ -74,6 +74,10 @@ await client.withSession('work', async (session) => {
 - 使用 snapshotId 和 ref 一起定位。页面变化后重新观察。act 只支持受限操作，优先使用结构化步骤。
 - 主进程通过本机令牌验证调用。脚本和文件授权默认关闭。发现文件只应由可信客户端读取。同一系统用户下的进程不构成安全隔离。调试用 PERSONAE_DEBUG_CDP=1 会暴露所有身份，仅限隔离测试环境。
 
+## 浏览器基线测试
+
+用同一套 MiniWoB++ 任务对比 Personae 和 browser-use。按[运行指南](bench/README.md)安装独立依赖后，执行 `npm run bench -- --smoke` 验证环境，再用 `npm run bench -- --models gpt deepseek` 比较准确率和任务耗时。
+
 ## Build & smoke
 
 ```sh

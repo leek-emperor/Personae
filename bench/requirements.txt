@@ -1,0 +1,4 @@
+browser-use==0.13.14
+miniwob==1.1.0
+aiohttp>=3.12,<4
+socksio>=1,<2

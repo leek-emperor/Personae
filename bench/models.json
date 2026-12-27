@@ -1,0 +1,14 @@
+{
+  "gpt": {
+    "model": "gpt-5.4-mini",
+    "base_url": "https://api.openai.com/v1",
+    "api_key_env": "OPENAI_API_KEY",
+    "parameters": { "reasoning_effort": "low" }
+  },
+  "deepseek": {
+    "model": "deepseek-flash",
+    "base_url": "https://api.deepseek.com",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "parameters": { "extra_body": { "thinking": { "type": "disabled" } } }
+  }
+}

@@ -9,6 +9,7 @@ export default defineConfig(
   {
     ignores: [
       '**/node_modules',
+      'bench/.venv/**',
       '**/dist',
       '**/out',
       'packages/personae-mcp/*.d.mts',

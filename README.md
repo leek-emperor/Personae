@@ -53,6 +53,10 @@ node scripts/mcp-server.mjs
 - Pair ref with snapshotId. Re-observe on stale references. Prefer structured steps for act. The desktop dispatches actions directly to an identity-owned WebContents.
 - The local bridge checks a per-launch token. File and script permissions default off. Protect the discovery file. Processes running as your OS user are not isolated. PERSONAE_DEBUG_CDP=1 exposes all identities and should only be used on isolated test profiles.
 
+## Browser benchmark
+
+Compare Personae and browser-use on 12 seeded MiniWoB++ tasks. Follow the [setup guide](bench/README.md), run `npm run bench -- --smoke` without credentials, then use `npm run bench -- --models gpt deepseek` for completion rates, latency and paired timings.
+
 ## Build & smoke
 
 ```sh
