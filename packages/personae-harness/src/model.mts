@@ -97,7 +97,11 @@ export function createModel(config: ModelConfig): DecisionModel {
     (endpoint.protocol !== 'https:' && !(local && endpoint.protocol === 'http:'))
   )
     throw Error('INVALID_MODEL_URL')
-  if (!config.model?.trim() || (!local && !config.apiKey?.trim()))
+  if (
+    !config.model?.trim() ||
+    (!local && !config.apiKey?.trim()) ||
+    (config.apiKey && /[^!-~]/.test(config.apiKey))
+  )
     throw Error('MODEL_CONFIG_REQUIRED')
   endpoint.pathname = endpoint.pathname.replace(/\/+$/, '') + '/chat/completions'
   return {
@@ -128,15 +132,21 @@ export function createModel(config: ModelConfig): DecisionModel {
           messages: [system, { role: 'user', content }],
           response_format: { type: 'json_object' }
         })
+      }).catch(() => {
+        signal.throwIfAborted()
+        throw Error('MODEL_REQUEST_FAILED')
       })
       if (!response.ok) {
         await response.body?.cancel()
         throw Error('MODEL_HTTP_' + response.status)
       }
-      const data = (await response.json()) as {
+      const data = (await response.json().catch(() => {
+        signal.throwIfAborted()
+        throw Error('INVALID_MODEL_RESPONSE')
+      })) as {
         choices?: Array<{ message?: { content?: string } }>
       }
-      const raw = data.choices?.[0]?.message?.content
+      const raw = data?.choices?.[0]?.message?.content
       if (typeof raw !== 'string') throw Error('INVALID_MODEL_RESPONSE')
       try {
         return parseDecision(JSON.parse(raw))

@@ -14,10 +14,11 @@ export function inPage(name: string, a: Record<string, string>, nonce: string): 
       watches: Map<string, Watch>
       ids: WeakMap<Element, string>
       next: number
+      review?: { stamp: string; id: string }
       history: Map<string, Map<string, Saved>>
     }
   }
-  const state = (w.personae ??= {
+  const state: NonNullable<typeof w.personae> = (w.personae ??= {
     watches: new Map<string, Watch>(),
     ids: new WeakMap<Element, string>(),
     next: 0,
@@ -98,12 +99,40 @@ export function inPage(name: string, a: Record<string, string>, nonce: string): 
     if (a.since && !prev) throw Error('STALE_SNAPSHOT')
     state.history.set(nonce, now)
     while (state.history.size > 5) state.history.delete(state.history.keys().next().value!)
+    const text =
+      name === 'observe' || String(a.compact) === 'false'
+        ? (document.body?.innerText ?? '')
+        : undefined
+    // Input values are absent from innerText. Detect edits locally, including
+    // programmatic changes that do not fire input events. Only an opaque ID
+    // leaves the isolated world. Keep no copies of field contents.
+    if (name === 'observe') {
+      let x = 0,
+        y = 0
+      const sample = (s: string): void => {
+        for (let i = 0; i < s.length; i++) {
+          x = Math.imul(x ^ s.charCodeAt(i), 16777619)
+          y = Math.imul(y + s.charCodeAt(i), 31)
+        }
+      }
+      sample(text ?? '')
+      for (const el of document.querySelectorAll('input,textarea,select')) {
+        if (el instanceof HTMLInputElement)
+          sample(JSON.stringify([el.name, el.type, el.value, el.checked]))
+        if (el instanceof HTMLTextAreaElement) sample(JSON.stringify([el.name, el.value]))
+        if (el instanceof HTMLSelectElement)
+          sample(JSON.stringify([el.name, Array.from(el.selectedOptions, (o) => o.value)]))
+      }
+      const stamp = x + '/' + y
+      if (state.review?.stamp !== stamp) state.review = { stamp, id: nonce }
+    }
     const header = {
       snapshotId: nonce,
       url: location.href,
       title: document.title,
       ...(name === 'observe'
         ? {
+            reviewId: state.review?.id,
             readyState: document.readyState,
             frames: Array.from(document.querySelectorAll('iframe,frame'))
               .slice(0, 40)
@@ -134,10 +163,7 @@ export function inPage(name: string, a: Record<string, string>, nonce: string): 
     return {
       ...header,
       elements: entries,
-      text:
-        name === 'observe' || String(a.compact) === 'false'
-          ? (document.body?.innerText ?? '').slice(0, 6000)
-          : undefined
+      text: text?.slice(0, 6000)
     }
   }
   if (name === 'watch_dispose') return state.watches.get(a.id)?.dispose()

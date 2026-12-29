@@ -6,6 +6,11 @@ export type Target = Pick<TaskInput, 'identity' | 'target' | 'origin'>
 type Progress = Extract<TaskEvent, { type: 'progress' }>['progress']
 type Result = Awaited<ReturnType<TaskApi['run']>>
 
+// Electron wraps errors and may include provider details, local paths or URLs.
+function failureCode(error: unknown): string {
+  return String(error).match(/\b[A-Z][A-Z0-9]+_[A-Z0-9_]+\b/)?.[0] ?? 'TASK_FAILED'
+}
+
 type BrowserTask = ReturnType<typeof useTaskVoice> & {
   draft: string
   setDraft: (value: string) => void
@@ -66,11 +71,15 @@ export function useBrowserTask(tab: Target | undefined, model: TaskInput['model'
     setProgress(undefined)
     try {
       const answer = await window.api.task.run({ identity, target, origin, goal: next, model })
+      setError('')
       setResult(answer)
       // Only the terminal status is safe to send to the voice provider.
-      return 'Task status: ' + answer.state
+      if (answer.state !== 'done') return 'Task status: ' + answer.state
+      return answer.verification === 'changed'
+        ? 'The page text changed. The final outcome is unverified.'
+        : 'Answer based on current page text. No action verified.'
     } catch (e) {
-      setError(String(e))
+      setError(failureCode(e))
       return 'Task failed.'
     } finally {
       running.current = false
@@ -84,6 +93,7 @@ export function useBrowserTask(tab: Target | undefined, model: TaskInput['model'
     try {
       await window.api.task.control(action, next)
       if (!running.current) return
+      setError('')
       setPaused(action === 'pause')
       if (action === 'update' && next) {
         setGoal(next)
@@ -91,7 +101,7 @@ export function useBrowserTask(tab: Target | undefined, model: TaskInput['model'
         setProgress(undefined)
       }
     } catch (e) {
-      setError(String(e))
+      setError(failureCode(e))
       throw e
     }
   }
@@ -118,7 +128,7 @@ export function useBrowserTask(tab: Target | undefined, model: TaskInput['model'
       void control(action, next).catch(() => {})
     },
     approve: (id: string, allow: boolean) => {
-      void window.api.task.approve(id, allow).catch((e) => setError(String(e)))
+      void window.api.task.approve(id, allow).catch((e) => setError(failureCode(e)))
     },
     voice,
     state,

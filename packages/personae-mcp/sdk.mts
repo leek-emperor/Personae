@@ -381,6 +381,7 @@ export interface KnownOutputs {
   watch_page: PageUpdate
   observe:
     | (Snapshot & {
+        reviewId?: string
         readyState: string
         frames: Array<{ title: string | null; selector: string | null }>
       })

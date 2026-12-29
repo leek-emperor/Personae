@@ -61,7 +61,19 @@ export function useTaskVoice(host: Omit<LiveHost, 'confirm'>): Voice {
         host: { ...host, confirm },
         microphone: stream.getAudioTracks()[0],
         speaker: new Audio(),
-        exchange: (offer) => window.api.task.exchange(provider, offer)
+        async exchange(offer, signal) {
+          signal.throwIfAborted()
+          const id = crypto.randomUUID()
+          const cancel = (): void => {
+            void window.api.task.cancelExchange(id).catch(() => {})
+          }
+          signal.addEventListener('abort', cancel, { once: true })
+          try {
+            return await window.api.task.exchange(provider, offer, id)
+          } finally {
+            signal.removeEventListener('abort', cancel)
+          }
+        }
       })
       pending.session = session
       await session.ready

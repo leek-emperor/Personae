@@ -20,13 +20,18 @@ async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promis
   }
 }
 
-async function observe(page: BrowserTab, signal: AbortSignal, origin?: string): Promise<Snapshot> {
+async function observe(
+  page: BrowserTab,
+  signal: AbortSignal,
+  origin?: string
+): Promise<Snapshot & { reviewId?: string }> {
   const view = await page.observe({}, { signal })
   if ('interrupted' in view) throw Error('DIALOG_OPEN')
   const url = new URL(view.url)
   if (!['http:', 'https:'].includes(url.protocol) || (origin && origin !== url.origin))
     throw Error('ORIGIN_CHANGED')
   return {
+    reviewId: view.reviewId,
     url: view.url,
     title: view.title,
     text: view.text ?? '',
@@ -222,6 +227,7 @@ export async function runEngine(
         if (!approved) return result('blocked', 'APPROVAL_REQUIRED')
         const latest = await observe(page, signal, origin)
         if (
+          latest.reviewId !== view.reviewId ||
           latest.url !== view.url ||
           latest.title !== view.title ||
           latest.text !== view.text ||

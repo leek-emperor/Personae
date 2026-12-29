@@ -6,10 +6,12 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
 const task: TaskApi = {
+  availability: () => ipcRenderer.invoke('task:availability'),
   run: (input) => ipcRenderer.invoke('task:run', input),
   control: (action, goal) => ipcRenderer.invoke('task:control', action, goal),
   approve: (id, allow) => ipcRenderer.invoke('task:approve', id, allow),
-  exchange: (provider, offer) => ipcRenderer.invoke('task:exchange', provider, offer),
+  exchange: (provider, offer, id) => ipcRenderer.invoke('task:exchange', provider, offer, id),
+  cancelExchange: (id) => ipcRenderer.invoke('task:cancelExchange', id),
   onEvent(callback) {
     const receive = (_: Electron.IpcRendererEvent, event: TaskEvent): void => callback(event)
     ipcRenderer.on('task:event', receive)

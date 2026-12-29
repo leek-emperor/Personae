@@ -16,6 +16,7 @@
     "format": "prettier --write .",
     "harness:build": "tsc -p packages/personae-harness",
     "agent": "node packages/personae-harness/dist/cli.mjs",
+    "bench:interrupt": "node scripts/bench-interrupt.mjs",
     "bench": "python -m bench",
     "lint": "eslint --cache .",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",

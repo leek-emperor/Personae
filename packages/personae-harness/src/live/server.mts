@@ -25,6 +25,7 @@ export async function exchangeOffer(
     body: unknown
   ): Promise<{ transport?: { sdp?: unknown }; id?: unknown; answer_sdp?: unknown }> => {
     // Never expose transport errors, raw provider bodies or credentials via IPC.
+    signal?.throwIfAborted()
     const response = await fetch(url, {
       method: 'POST',
       redirect: 'error',
