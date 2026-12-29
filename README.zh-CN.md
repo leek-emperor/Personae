@@ -1,4 +1,4 @@
-# Personae 0.5 · 一个 Agent，多个角色
+# Personae 0.6 · 一个 Agent，多个角色
 
 客服批准了退款，买家真的收到钱了吗？让 Codex 或 Claude Code 在不同浏览器身份间传递订单号，分别验证每一端的结果。Personae 在本机执行，支持查看现场、暂停和接管。
 
@@ -6,7 +6,7 @@
 
 ![商家、买家与客服协作完成一笔退款](docs/scenarios.webp)
 
-**这是 v0.5 开发分支。** 下方下载指向最新正式版。体验新功能请运行本分支源码。
+**这是 v0.6 开发分支。** 下方下载指向最新正式版。体验新功能请运行本分支源码。
 
 **[下载最新版](https://github.com/leek-emperor/Personae/releases/latest)** · [macOS Apple Silicon (.dmg)](https://github.com/leek-emperor/Personae/releases/latest/download/Personae-mac-arm64.dmg) · [Windows x64 (.exe)](https://github.com/leek-emperor/Personae/releases/latest/download/Personae-windows-x64-setup.exe)
 
@@ -23,6 +23,12 @@ macOS 安装包采用临时签名，未经 Apple 公证。Windows 安装包未�
 运行后选择「体验多角色演示」→「运行演示」。商家、买家、客服使用临时身份操作本地虚拟订单，无需注册、模型或 API Key。「模拟故障」会在买家验收时发现退款未到账。试用后，可在「多角色场景」中新建场景并录制自己的流程。
 
 使用 Node 22+、pnpm 和图形桌面。执行 `pnpm install` 和 `pnpm dev`。添加身份后在浏览器里登录网站。
+
+## 浏览器任务
+
+在「浏览器任务」里选择身份、标签页和模型，用文字或语音提出目标。执行中可以暂停、修改目标，逐批确认操作。支持 GPT、DeepSeek 和本机兼容服务。外部 Agent 原有的直连方式保持不变。
+
+[配置与 CLI](packages/personae-harness/README.md) · [实时语音](packages/personae-harness/LIVE.md) · [复用任务模板](packages/personae-harness/SKILL.md) · [0.6 计划](docs/v0.6.md)
 
 ## 连接外部 Agent
 
@@ -42,7 +48,7 @@ node scripts/mcp-server.mjs
 
 ## JavaScript / TypeScript SDK
 
-在仓库根目录执行 `npm run sdk:pack`，把生成的安装包放到自己的 Node.js 项目中，运行 `npm install ./leek-emperor-personae-mcp-0.5.0.tgz`。建议使用 Node.js 22.13+。类型声明随包提供，无需单独启动 MCP 服务。
+在仓库根目录执行 `npm run sdk:pack`，把生成的安装包放到自己的 Node.js 项目中，运行 `npm install ./leek-emperor-personae-mcp-0.6.0.tgz`。建议使用 Node.js 22.13+。类型声明随包提供，无需单独启动 MCP 服务。
 
 ```js
 import { createClient } from '@leek-emperor/personae-mcp'

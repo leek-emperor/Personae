@@ -43,7 +43,7 @@ personae session release --identity work
 
 The SDK runs in Node.js under the same OS account as the desktop. It connects directly to the local bridge. No model, running MCP process or runtime dependency is required. Use Node 22.13+ for both ESM and CommonJS.
 
-For the 0.5 development branch, run `npm run sdk:pack` in a checkout with dependencies installed. In your own project, install the resulting archive with `npm install ./leek-emperor-personae-mcp-0.5.0.tgz`. The package ships its TypeScript declarations. No separate types package is needed.
+For the 0.6 development branch, run `npm run sdk:pack` in a checkout with dependencies installed. In your own project, install the resulting archive with `npm install ./leek-emperor-personae-mcp-0.6.0.tgz`. The package ships its TypeScript declarations. No separate types package is needed.
 
 Save this example as `read.mjs` and run `node read.mjs` to see available identities. Open the intended identity in Personae, then run `node read.mjs <identity-id>` to see its tabs. Add the tab ID to read its heading.
 

@@ -13,6 +13,7 @@ files:
   - '!docs'
   - '!packages/personae-mcp'
   - '!packages/personae-python'
+  - '!packages/personae-harness'
   - '!examples'
   - '!bench'
   # 本地 agent / 编辑器工具配置。

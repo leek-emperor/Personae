@@ -1,4 +1,4 @@
-# Personae 0.5 · One agent. Many roles.
+# Personae 0.6 · One agent. Many roles.
 
 Support approved a refund. Did the buyer get the money? Give Codex or Claude Code separate browser identities to verify both sides. Run locally, watch each handoff, pause or take over.
 
@@ -6,7 +6,7 @@ Support approved a refund. Did the buyer get the money? Give Codex or Claude Cod
 
 ![A seller, buyer and support agent following one order](docs/scenarios.webp)
 
-**This is the v0.5 development branch.** The downloads below track the stable release. Run this branch from source to preview scenarios.
+**This is the v0.6 development branch.** The downloads below track the stable release. Run this branch from source to preview browser tasks.
 
 **[Download Latest](https://github.com/leek-emperor/Personae/releases/latest)** · [macOS Apple Silicon (.dmg)](https://github.com/leek-emperor/Personae/releases/latest/download/Personae-mac-arm64.dmg) · [Windows x64 (.exe)](https://github.com/leek-emperor/Personae/releases/latest/download/Personae-windows-x64-setup.exe)
 
@@ -23,13 +23,19 @@ Identities open inside the workspace. Switch identities in the title bar, use De
 Run this branch with Node 22+ and pnpm on a desktop.
 
 ```sh
-git clone --branch v0.5 https://github.com/leek-emperor/Personae.git
+git clone --branch v0.6 https://github.com/leek-emperor/Personae.git
 cd Personae
 pnpm install
 pnpm dev
 ```
 
 Select **Try the demo → Run demo**. Three temporary profiles run a local order with no model, account or payment. **Simulate a failure** shows what happens when support approves the refund but the buyer never receives it. Open **Scenarios → New scenario** to record your own workflow.
+
+## Browser tasks
+
+Choose an identity, a tab and a model in **Browser tasks**. Give a text or voice instruction, review the proposed actions and pause or revise the goal while it runs. Use GPT, DeepSeek or a compatible local endpoint. Existing MCP clients can keep driving the browser directly.
+
+[Task setup and CLI](packages/personae-harness/README.md) · [Live voice](packages/personae-harness/LIVE.md) · [Reusable tasks](packages/personae-harness/SKILL.md) · [0.6 plan](docs/v0.6.md)
 
 ## Connect an agent
 

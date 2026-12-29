@@ -155,7 +155,11 @@ export class Leases {
     if (!current) return false
     if (owner !== 'local') {
       if (current.owner !== owner) throw Error('NOT_SESSION_OWNER')
-      if (current.status !== 'running') throw Error('SESSION_PAUSED')
+      if (current.status !== 'running') {
+        // The owner has exited, but only the user may lift a pause or takeover.
+        current.owner = 'local'
+        return true
+      }
     }
     this.busy.get(id)?.abort(Error('SESSION_INTERRUPTED'))
     this.observers.get(id)?.abort(Error('SESSION_INTERRUPTED'))

@@ -1,10 +1,24 @@
+import type { TaskApi, TaskEvent } from '../shared/tasks'
 import { scenario } from './scenario'
 import { teaching } from './teaching'
 import type { Host, SetupTarget } from './types'
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
+const task: TaskApi = {
+  run: (input) => ipcRenderer.invoke('task:run', input),
+  control: (action, goal) => ipcRenderer.invoke('task:control', action, goal),
+  approve: (id, allow) => ipcRenderer.invoke('task:approve', id, allow),
+  exchange: (provider, offer) => ipcRenderer.invoke('task:exchange', provider, offer),
+  onEvent(callback) {
+    const receive = (_: Electron.IpcRendererEvent, event: TaskEvent): void => callback(event)
+    ipcRenderer.on('task:event', receive)
+    return () => ipcRenderer.removeListener('task:event', receive)
+  }
+}
+
 const api = {
+  task,
   scenario,
   teaching,
   command: (name: string, args: Record<string, unknown>) =>

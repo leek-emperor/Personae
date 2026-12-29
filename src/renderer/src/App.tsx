@@ -6,6 +6,7 @@ import { Workspace } from './Workspace'
 import type { Scenario } from '../../shared/scenario'
 import { LiveView, type LiveSelection } from './LiveView'
 import { ScenarioEditor, TeachingStatus } from './ScenarioEditor'
+import { Tasks } from './Tasks'
 import { Activity } from './Activity'
 import { useDashboard } from './useDashboard'
 import { QuickOpen } from './QuickOpen'
@@ -33,6 +34,7 @@ function App(): React.JSX.Element {
     zh = lang === 'zh'
   const names = {
     workspace: zh ? '工作台' : 'Workspace',
+    tasks: zh ? '浏览器任务' : 'Browser tasks',
     activity: zh ? '操作记录' : 'Activity',
     live: zh ? '多角色场景' : 'Scenarios',
     connect: zh ? '连接与配置' : 'Connections'
@@ -268,17 +270,21 @@ function App(): React.JSX.Element {
                 ? zh
                   ? `已打开 ${open} 个身份 · ${sessions.length} 个控制会话`
                   : `${open} open · ${sessions.length} session${sessions.length === 1 ? '' : 's'}`
-                : view === 'live'
+                : view === 'tasks'
                   ? zh
-                    ? '让多个身份接力完成任务，实时查看各角色的页面和验收结果。'
-                    : 'Run a workflow across identities and review each role’s actions.'
-                  : view === 'activity'
+                    ? '任务仅限所选标签页和站点。离开本页会取消任务并关闭麦克风。'
+                    : 'Tasks stay on one tab and site. Leaving this panel cancels the task and turns off the microphone.'
+                  : view === 'live'
                     ? zh
-                      ? '仅保留本次运行的最近 300 条操作，不含输入和页面内容。'
-                      : 'Up to 300 recent actions in memory. Inputs and page content stay out of this log.'
-                    : zh
-                      ? '选择要连接的 Agent，授权它使用本机浏览器。'
-                      : 'Connect an agent to your local browser.'}
+                      ? '让多个身份接力完成任务，实时查看各角色的页面和验收结果。'
+                      : 'Run a workflow across identities and review each role’s actions.'
+                    : view === 'activity'
+                      ? zh
+                        ? '仅保留本次运行的最近 300 条操作，不含输入和页面内容。'
+                        : 'Up to 300 recent actions in memory. Inputs and page content stay out of this log.'
+                      : zh
+                        ? '选择要连接的 Agent，授权它使用本机浏览器。'
+                        : 'Connect an agent to your local browser.'}
             </p>
           </div>
           <div className="utilities">
@@ -361,6 +367,11 @@ function App(): React.JSX.Element {
                 refresh={refresh}
               />
             </div>
+            {view === 'tasks' && (
+              <div className="pane">
+                <Tasks identities={identities} zh={zh} openWorkspace={() => jump('workspace')} />
+              </div>
+            )}
             {view === 'live' && (
               <div className="pane">
                 <LiveView

@@ -1,3 +1,4 @@
+import { registerTasks } from './tasks-ipc'
 import { registerScenarios } from './scenario-ipc'
 import { registerScenarioRecording } from './scenario-record'
 import { bindStrip, refreshStrips, setupStrip, windowFrame } from './window-strip'
@@ -71,6 +72,7 @@ function createWindow(): void {
 }
 
 function registerIpc(): void {
+  registerTasks(() => mainWindow?.webContents)
   registerScenarios(() => mainWindow?.webContents)
   registerScenarioRecording(() => mainWindow?.webContents)
   setupStrip(() => {

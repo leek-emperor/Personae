@@ -4,22 +4,35 @@ import asyncio
 import json
 import os
 import subprocess
-import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from time import time
-from typing import Literal
 
 from browser_use import Agent, Browser, Tools
-from browser_use.llm.messages import SystemMessage, UserMessage
-from pydantic import BaseModel, Field, ValidationError
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "packages/personae-python"))
-from personae import Client, PersonaeError
+WORKER = ROOT / "packages/personae-harness/dist/bench.mjs"
 
 GOAL = "Perform the following task on the current page using only visible controls. Stay on this page. "
 ACTIONS = 5
+
+
+@asynccontextmanager
+async def child(*args, **options):
+    proc = await asyncio.create_subprocess_exec(*args, cwd=ROOT, **options)
+    try:
+        yield proc
+    finally:
+        if proc.returncode is None:
+            if proc.stdin:
+                proc.stdin.close()  # Node aborts its owner and releases the lease on EOF.
+            else:
+                proc.terminate()
+            try:
+                await asyncio.wait_for(proc.communicate(), 5)
+            except TimeoutError:
+                proc.kill()
+                await proc.wait()
 
 
 @asynccontextmanager
@@ -33,107 +46,66 @@ async def personae(home, url):
     (home / "identities.json").write_text(json.dumps(profile))
     bridge = home / "agent-bridge.json"
     flags = ["--no-sandbox", "--disable-gpu"] if os.getenv("BENCH_NO_SANDBOX") == "1" else []
-    proc = await asyncio.create_subprocess_exec(
+    async with child(
         electron,
         *flags,
         "--user-data-dir=" + str(home),
         ".",
-        cwd=ROOT,
         env={**os.environ, "PERSONAE_BRIDGE_FILE": str(bridge), "NO_PROXY": "localhost,127.0.0.1"},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-    )
-    try:
+    ) as proc:
         for _ in range(200):
             if proc.returncode is not None:
                 raise RuntimeError("Electron exited. Check the desktop display and build.")
             if bridge.exists():
                 break
             await asyncio.sleep(0.1)
-        client = Client(bridge_file=bridge)
-        with client.session("bench", ttlMs=300000) as call:
-            await asyncio.to_thread(call, "open_identity", timeout=20)
-            tabs = await asyncio.to_thread(call, "list_tabs")
-            target = next(tab["tabId"] for tab in tabs if tab["active"])
+        # One SDK session, owned entirely by the TypeScript harness. The timer
+        # starts only after both Node and the new browser tab are ready.
+        async with child(
+            "node",
+            WORKER,
+            str(bridge),
+            url,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            limit=1024 * 1024,
+        ) as worker:
+            ready = await asyncio.wait_for(worker.stdout.readline(), 30)
+            if not ready or json.loads(ready).get("type") != "ready":
+                raise RuntimeError("Personae harness failed to start")
+
+            async def drive(episode, model):
+                async def send(value):
+                    worker.stdin.write((json.dumps(value) + "\n").encode())
+                    await worker.stdin.drain()
+
+                await send({"goal": GOAL + episode.query, "steps": model.limit, "actions": ACTIONS})
+                while not episode.done.is_set():
+                    line = await worker.stdout.readline()
+                    if not line:
+                        raise RuntimeError("Personae harness exited unexpectedly")
+                    request = json.loads(line)
+                    if request["type"] == "finished":
+                        return
+                    if request["type"] != "decide":
+                        raise RuntimeError("Unexpected Personae harness event")
+                    if model.calls >= model.limit or episode.done.is_set():
+                        return
+                    reply = await model.decide(request["messages"])
+                    await send({"reply": reply})
 
             async def run(episode, model):
-                await run_personae(episode, model, call, target)
+                # Stop waiting for the next model call as soon as the page has scored.
+                async with asyncio.TaskGroup() as group:
+                    loop = group.create_task(drive(episode, model))
+                    done = group.create_task(episode.done.wait())
+                    _, pending = await asyncio.wait({loop, done}, return_when=asyncio.FIRST_COMPLETED)
+                    for task in pending:
+                        task.cancel()
 
             yield run
-    finally:
-        if proc.returncode is None:
-            proc.terminate()
-            try:
-                await asyncio.wait_for(proc.wait(), 5)
-            except TimeoutError:
-                proc.kill()
-                await proc.wait()
-
-
-class Action(BaseModel):
-    name: Literal["click", "fill", "press", "wait", "done"]
-    ref: str | None = None
-    text: str | None = None
-
-
-class Actions(BaseModel):
-    actions: list[Action] = Field(min_length=1, max_length=ACTIONS)
-
-
-async def run_personae(episode, model, call, target):
-    system = SystemMessage(
-        content=(
-            "Choose up to five ordered actions using the latest observation. Use click(ref), "
-            "fill(ref,text), press(text=key), wait or done. Use only listed refs. "
-            'Reobserve after changes. Example: {"actions":[{"name":"click","ref":"@e1"}]}'
-        )
-    )
-    history = []
-    while model.calls < model.limit and not episode.done.is_set():
-        view = await asyncio.to_thread(call, "observe", {"target": target}, timeout=10)
-        state = {
-            "task": GOAL + episode.query,
-            "text": view["text"],
-            "elements": view["elements"],
-            "previous": history[-5:],
-        }
-        try:
-            reply = await model.ainvoke([system, UserMessage(content=json.dumps(state))], Actions)
-        except ValidationError:
-            history.append("Invalid response. Check JSON schema.")
-            continue
-        commands = []
-        for action in reply.completion.actions:
-            if action.name in ("done", "wait"):
-                if not commands and action.name == "done":
-                    return
-                if not commands:
-                    await asyncio.sleep(0.3)
-                break
-            args = {}
-            if action.name in ("click", "fill"):
-                if action.ref not in {e["ref"] for e in view["elements"]}:
-                    history.append("Unknown element ref")
-                    break
-                args.update(ref=action.ref, snapshotId=view["snapshotId"])
-            if action.name == "fill":
-                args["text"] = action.text or ""
-            if action.name == "press":
-                args["key"] = action.text or ""
-            commands.append({"name": action.name, "args": args})
-        if commands:
-            history.append(reply.completion.model_dump(exclude_none=True))
-            try:
-                await asyncio.to_thread(
-                    call, "act", {"target": target, "commands": commands}, timeout=10
-                )
-                # Let the page deliver the terminal beacon before billing another turn.
-                if not episode.done.is_set():
-                    await asyncio.sleep(0.03)
-            except PersonaeError as error:
-                if error.code.startswith(("BRIDGE", "SESSION")):
-                    raise
-                history.append(error.code)
 
 
 @asynccontextmanager

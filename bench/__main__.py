@@ -24,7 +24,7 @@ os.environ.update(
     BROWSER_USE_SETUP_LOGGING="false",
     BROWSER_USE_CLOUD_SYNC="false",
 )
-from .harnesses import HARNESSES, ROOT
+from .harnesses import HARNESSES, ROOT, WORKER
 from .model import Model
 
 HERE = Path(__file__).parent
@@ -97,6 +97,8 @@ def arguments():
             parser.error("Duplicate harness, model or task")
     if "personae" in opts.harnesses and not (ROOT / "out/main/index.js").exists():
         parser.error("Run npm run build:app first")
+    if "personae" in opts.harnesses and not WORKER.is_file():
+        parser.error("Run npm run harness:build first")
     return opts, specs
 
 
@@ -130,6 +132,11 @@ async def trial(opts, spec, row, digests):
                 end = episode.finished or perf_counter()
                 row["ms"] = round((end - start) * 1000, 2)
                 row["reward"] = episode.reward
+                row["first_input_ms"] = (
+                    round(max(0, row["ms"] - episode.elapsed_since_input), 2)
+                    if episode.elapsed_since_input is not None
+                    else None
+                )
                 if end - start >= opts.timeout:
                     row["status"] = "timeout"
                 elif episode.done.is_set():

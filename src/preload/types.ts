@@ -106,6 +106,7 @@ export type InstallResult = {
 }
 
 export type Api = {
+  task: import('../shared/tasks').TaskApi
   scenario: import('../shared/scenario').ScenarioAPI
   teaching: import('../shared/teaching').TeachingAPI
   command: <T = unknown>(name: string, args: Record<string, unknown>) => Promise<T>

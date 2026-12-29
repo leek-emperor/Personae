@@ -1,6 +1,6 @@
 {
   "name": "Personae",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A desktop browser where every identity is an isolated Chromium partition, and every window can be driven by external agents through MCP — no Node or CLI install required.",
   "main": "./out/main/index.js",
   "author": "fengli",
@@ -14,11 +14,13 @@
   },
   "scripts": {
     "format": "prettier --write .",
+    "harness:build": "tsc -p packages/personae-harness",
+    "agent": "node packages/personae-harness/dist/cli.mjs",
     "bench": "python -m bench",
     "lint": "eslint --cache .",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
-    "typecheck": "npm run sdk:check && npm run typecheck:node && npm run typecheck:web",
+    "typecheck": "npm run sdk:check && npm run harness:build && npm run typecheck:node && npm run typecheck:web",
     "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/*.test.ts",
     "start": "electron-vite preview",
     "dev": "electron-vite dev",

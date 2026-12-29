@@ -18,8 +18,8 @@ TASKS = (
     "click-checkboxes",
     "enter-text",
     "enter-text-2",
-    "login-user",
     "read-table",
+    "read-table-2",
     "simple-algebra",
     "simple-arithmetic",
     "search-engine",
@@ -28,15 +28,24 @@ TASKS = (
 # Preserve the upstream generator, event handlers and raw reward. An independent
 # monotonic deadline replaces the short human timer; no model grades responses.
 HOOK = """
+<style>#reward-display {display: none !important}</style>
 <script>
 window.addEventListener('load', () => {
   const publish = payload => navigator.sendBeacon('/event/TOKEN', JSON.stringify(payload))
+  // Include the first interaction age in the same terminal beacon. A separate
+  // request can overtake the score or perturb the first click.
+  let first
+  const mark = () => { first ??= performance.now() }
+  const area = document.querySelector('#area')
+  for (const name of ['input', 'click'])
+    area.addEventListener(name, mark, {capture: true, once: true})
   const finish = core.endEpisode
   core.endEpisode = function(...args) {
     const previous = WOB_EPISODE_ID
     finish.apply(this, args)
     if (WOB_DONE_GLOBAL && WOB_EPISODE_ID !== previous)
-      publish({reward: WOB_RAW_REWARD_GLOBAL})
+      publish({reward: WOB_RAW_REWARD_GLOBAL,
+               elapsedSinceInput: first == null ? null : performance.now() - first})
   }
   Math.seedrandom(SEED)
   core.setDataMode('test')
@@ -57,7 +66,7 @@ class Episode:
     def __init__(self):
         self.ready = asyncio.Event()
         self.done = asyncio.Event()
-        self.reward = self.finished = self.digest = None
+        self.reward = self.finished = self.digest = self.elapsed_since_input = None
 
     async def event(self, request):
         body = await request.json()
@@ -68,6 +77,7 @@ class Episode:
         elif "reward" in body and self.ready.is_set() and not self.done.is_set():
             self.finished = perf_counter()
             self.reward = body["reward"]
+            self.elapsed_since_input = body.get("elapsedSinceInput")
             self.done.set()
         return web.Response(status=204)
 

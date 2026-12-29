@@ -1,0 +1,64 @@
+.task-panel {
+  display: grid;
+  gap: 14px;
+  max-width: 860px;
+  overflow-wrap: anywhere;
+}
+.task-target {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1fr;
+  gap: 12px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.task-target > div,
+.task-goal {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  font-weight: 550;
+}
+.task-target .select-trigger {
+  width: 100%;
+  max-width: none;
+}
+.task-help {
+  font-size: var(--text-small);
+  color: var(--dim);
+}
+.task-help bdi {
+  color: var(--fg);
+}
+.task-goal textarea {
+  min-height: 84px;
+  font-weight: 400;
+}
+.task-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.task-review {
+  display: grid;
+  gap: 10px;
+  background: var(--bg-2);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  padding: 16px;
+}
+.task-review ol {
+  padding-left: 22px;
+  margin: 0;
+}
+.task-review li,
+.task-review > div:not(.task-controls) {
+  white-space: pre-wrap;
+  user-select: text;
+}
+.task-panel details {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
