@@ -52,6 +52,7 @@ export function useTaskVoice(host: Omit<LiveHost, 'confirm'>): Voice {
     current.current = pending
     setState('connecting')
     let stream: MediaStream | undefined
+    let acknowledged = false
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       // Permission may arrive after navigation or after the user clicked Stop.
@@ -79,14 +80,14 @@ export function useTaskVoice(host: Omit<LiveHost, 'confirm'>): Voice {
       await session.ready
       if (current.current !== pending) return
       setState('listening')
-      await session.closed
+      acknowledged = await session.closed
     } catch {
       pending.session?.close()
     } finally {
       stream?.getTracks().forEach((track) => track.stop())
       if (current.current === pending) {
         current.current = null
-        setState('failed')
+        setState(acknowledged ? 'off' : 'failed')
       }
     }
   }

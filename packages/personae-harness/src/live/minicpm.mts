@@ -14,6 +14,13 @@ export interface MiniCPMSession {
   close(): void
 }
 
+function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 8192)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
+  return btoa(binary)
+}
+
 export function connectMiniCPM(options: MiniCPMOptions): MiniCPMSession {
   const { origin, video, onResult } = options
   const url = new URL(origin)
@@ -93,7 +100,7 @@ export function connectMiniCPM(options: MiniCPMOptions): MiniCPMSession {
         throw Error('INVALID_MEDIA_CHUNK')
       if (socket.bufferedAmount > 2_000_000) throw Error('MINICPM_BACKPRESSURE')
       const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength)
-      const audio = btoa(String.fromCharCode(...bytes))
+      const audio = toBase64(bytes)
       if (jpeg) socket.send(JSON.stringify({ type: 'video_frame', frame: jpeg }))
       socket.send(JSON.stringify({ type: 'audio_chunk', audio }))
     },

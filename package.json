@@ -22,7 +22,7 @@
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run sdk:check && npm run harness:build && npm run typecheck:node && npm run typecheck:web",
-    "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/*.test.ts",
+    "test": "npm run harness:build && node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/*.test.ts",
     "start": "electron-vite preview",
     "dev": "electron-vite dev",
     "build": "npm run typecheck && npm run build:app",
