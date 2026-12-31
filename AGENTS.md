@@ -4,6 +4,7 @@ Personae 为外部 Agent 提供可接管的浏览器。外部客户端可以直�
 
 ## 修改入口
 
+- **公共 Skill**：身份选择、多站点标签页、审批、恢复和子任务协作规则统一维护在 `packages/personae-mcp/skills/personae/SKILL.md`。行为变化时同步更新操作示例。内置 Agent 读取 shared 段生成的规则，外部客户端可用 `load_skill` 获取。运行 `npm run mcp:sync` 和 `npm run mcp:check`，不要手改命令索引或 `browser-rules.mts`。
 - **外部命令**：在 `packages/personae-mcp/catalog.mjs` 定义参数，MCP、CLI、SDK 和本地桥接共用这份契约。桌面执行从 `src/main/runtime.ts` 的 `dispatch` 进入。修改契约后运行 `npm run mcp:sync` 和 `npm run mcp:check`，检查生成差异。SDK 实现见 `packages/personae-mcp/sdk.mts`。修改后运行 `npm run sdk:build`，不要手改生成的 `client.mjs`、`client.d.mts` 和 `commands.d.mts`。
 - **桌面控制**：权限、人工接管、录制管理等本地操作留在主进程。新增 IPC 时同步 `src/preload/index.ts` 和 `src/preload/types.ts`，不要把本地控制加入外部命令目录。
 - **客户端接入**：配置格式和路径见 `src/main/mcp-clients.ts`，文件写入集中在 `src/main/mcp-setup.ts`。保留其他配置，变更前备份，重复配置应无变化。验证时隔离用户目录和各客户端的配置路径。

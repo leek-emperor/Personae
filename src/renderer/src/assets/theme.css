@@ -4,6 +4,7 @@
 @import 'tailwindcss/utilities.css' source(none);
 @source "../components/ui";
 @source "../Select.tsx";
+@source "../Tasks.tsx";
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 /* Share desktop colors with shadcn/ui and portalled menus. */
@@ -26,6 +27,37 @@
   --color-ring: var(--acc);
   --radius-md: var(--r);
   --radius-lg: var(--r-lg);
+  --animate-collapsible-down: collapsible-down 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-collapsible-up: collapsible-up 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-shimmer: shimmer 2.4s linear infinite;
+}
+@keyframes collapsible-down {
+  from {
+    height: 0;
+    opacity: 0;
+  }
+  to {
+    height: var(--radix-collapsible-content-height);
+    opacity: 1;
+  }
+}
+@keyframes collapsible-up {
+  from {
+    height: var(--radix-collapsible-content-height);
+    opacity: 1;
+  }
+  to {
+    height: 0;
+    opacity: 0;
+  }
+}
+@keyframes shimmer {
+  0% {
+    background-position: 200% 50%;
+  }
+  100% {
+    background-position: -200% 50%;
+  }
 }
 @layer base {
   [data-slot] {
@@ -39,7 +71,8 @@
   }
   [data-slot='button'],
   [data-slot='select-trigger'],
-  [data-slot='checkbox'] {
+  [data-slot='checkbox'],
+  [data-slot='collapsible-trigger'] {
     cursor: pointer;
   }
 }

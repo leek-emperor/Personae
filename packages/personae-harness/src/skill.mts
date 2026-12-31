@@ -48,6 +48,10 @@ export class SkillRecorder {
       return
     }
     for (const action of actions) {
+      if (action.name === 'navigate' || action.name === 'switch_tab') {
+        this.invalid = true
+        return
+      }
       if (action.name === 'scroll') {
         this.skill.steps.push({ name: 'scroll', path, y: action.y })
         continue

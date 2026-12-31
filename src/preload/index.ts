@@ -6,10 +6,16 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
 const task: TaskApi = {
+  prepareTarget: (bound, claimed) => ipcRenderer.invoke('task:prepareTarget', bound, claimed),
+  readHistory: () => ipcRenderer.invoke('task:readHistory'),
+  saveHistory: (history) => ipcRenderer.invoke('task:saveHistory', history),
   availability: () => ipcRenderer.invoke('task:availability'),
   run: (input) => ipcRenderer.invoke('task:run', input),
   control: (action, goal) => ipcRenderer.invoke('task:control', action, goal),
   approve: (id, allow) => ipcRenderer.invoke('task:approve', id, allow),
+  setApprovalMode: (mode) => ipcRenderer.invoke('task:setApprovalMode', mode),
+  reply: (id, answer) => ipcRenderer.invoke('task:reply', id, answer),
+  dock: (request) => ipcRenderer.invoke('task:dock', request),
   exchange: (provider, offer, id) => ipcRenderer.invoke('task:exchange', provider, offer, id),
   cancelExchange: (id) => ipcRenderer.invoke('task:cancelExchange', id),
   onEvent(callback) {

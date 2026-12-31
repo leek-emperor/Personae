@@ -1,3 +1,4 @@
+import { workerCommand } from './workers'
 import { identityManager } from './identity'
 import { withSession, isAgentEnabled } from './sessions'
 import { recorderCommand, isRecording } from './recorder'
@@ -79,6 +80,12 @@ export async function dispatch(
   )
     throw Error('IDENTITY_ID_REQUIRED')
   args = { ...args, identity: hit.id }
+  if (
+    ['spawn_agent', 'agent_status', 'interrupt_agent', 'message_agent', 'wait_agent'].includes(name)
+  ) {
+    if (local) throw Error('EXTERNAL_CLIENT_REQUIRED')
+    return workerCommand(name, args, clientId, clientName, dispatch, disconnect)
+  }
   // A read-only status check must also work during execution and manual takeover.
   if (name === 'plan_receipt') return planReceipt(clientId, hit.id, String(args.runId))
   return withSession(

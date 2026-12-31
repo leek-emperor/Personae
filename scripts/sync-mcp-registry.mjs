@@ -5,6 +5,8 @@
  * the same dependency-free stdio server as the packaged app; it connects to a
  * separately installed, already running Personae application via its bridge.
  */
+import { createHash } from 'node:crypto'
+import { format } from 'prettier'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -87,6 +89,43 @@ syncFile(
     null,
     2
   ) + '\n'
+)
+
+// Keep the installed guide, compact MCP help and embedded model in sync.
+const skillPath = join(packageDir, 'skills/personae/SKILL.md')
+const skill = readFileSync(skillPath, 'utf8').replaceAll('\r\n', '\n')
+const rules = skill.match(/<!-- shared -->\n([\s\S]*?)\n<!-- \/shared -->/)?.[1]
+if (!rules) throw Error('Missing Personae browser rules')
+const index = catalog
+  .map(({ name, inputSchema }) => {
+    const fields = Object.keys(inputSchema.properties).map(
+      (k) => k + (inputSchema.required.includes(k) ? '' : '?')
+    )
+    return '- `' + name + '(' + fields.join(', ') + ')`'
+  })
+  .join('\n')
+const marker = '## Command reference'
+syncFile(
+  skillPath,
+  skill.split(marker)[0].trimEnd() +
+    '\n\n' +
+    marker +
+    ' · ' +
+    version +
+    '\n\n<!-- catalog ' +
+    createHash('sha256').update(JSON.stringify(catalog)).digest('hex') +
+    ' -->' +
+    '\n\nGenerated from the catalog. Optional fields end in ?.\n\n' +
+    index +
+    '\n'
+)
+syncFile(
+  join(root, 'packages/personae-harness/src/browser-rules.mts'),
+  await format(
+    '// Generated from the shared section of personae/SKILL.md by mcp:sync.\nexport const browserRules = ' +
+      JSON.stringify(rules),
+    { parser: 'typescript', singleQuote: true, semi: false, printWidth: 100 }
+  )
 )
 
 // Generate input typings so new commands cannot drift across clients.

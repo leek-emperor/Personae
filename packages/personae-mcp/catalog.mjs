@@ -105,6 +105,26 @@ function tool(group, name, description, properties = {}, required = []) {
   })
 }
 
+const goal = { ...str, minLength: 1, maxLength: 2000 }
+const worker = { identity, id: keyId }
+tool(
+  'Agents',
+  'spawn_agent',
+  'Delegate a goal on an explicit tab using a desktop model. Requires user consent.',
+  { identity, target, goal, model: { ...str, enum: ['gpt', 'deepseek', 'custom'] } },
+  ['target', 'goal', 'model']
+)
+tool('Agents', 'agent_status', 'Inspect one or all workers in this lease.', worker)
+tool(
+  'Agents',
+  'message_agent',
+  'Follow up with a running or finished worker.',
+  { ...worker, message: goal },
+  ['id', 'message']
+)
+tool('Agents', 'interrupt_agent', 'Stop this worker and inspect its final state.', worker, ['id'])
+tool('Agents', 'wait_agent', 'Wait up to 15 seconds for worker completion.', worker, ['id'])
+
 tool('Workspace', 'doctor', 'Check the desktop connection and versions without opening any pages.')
 tool('Workspace', 'list_identities', 'Discover identity IDs and open windows. Start here.')
 tool('Workspace', 'open_identity', 'Open or focus this identity.', { identity })

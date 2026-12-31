@@ -12,6 +12,7 @@ import { contextBridge, ipcRenderer } from 'electron'
  */
 export type ChromeState = {
   tabs: TabState[]
+  tabLimit: number
   failure?: { url: string; code: string }
   canReopen: boolean
   theme: 'dark' | 'light'

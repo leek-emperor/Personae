@@ -100,8 +100,6 @@ class Client:
             if args:
                 raise PersonaeError("INVALID_ARGUMENT: doctor has no arguments.")
             return self.doctor(timeout=4 if timeout is None else timeout)
-        if name == "load_skill":
-            raise PersonaeError("MCP_ONLY: Use the stdio server for load_skill.")
         if timeout is None:
             timeout = 960 if name in ("run_scenario", "parallel") else 120
         request = {

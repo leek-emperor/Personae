@@ -1,3 +1,4 @@
+import type { TaskApi } from '../shared/tasks'
 import type { IdentityPreferences, TabState } from '../shared/tabs'
 export type ChildWindowState = {
   openerTabId?: string
@@ -106,7 +107,7 @@ export type InstallResult = {
 }
 
 export type Api = {
-  task: import('../shared/tasks').TaskApi
+  task: TaskApi
   scenario: import('../shared/scenario').ScenarioAPI
   teaching: import('../shared/teaching').TeachingAPI
   command: <T = unknown>(name: string, args: Record<string, unknown>) => Promise<T>

@@ -1,12 +1,13 @@
 import { Appearance } from './Appearance'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import type { AgentInfo, IdentityState, McpSetupInfo } from '../../preload/types'
 import { DICTS, detectLang, saveLang, type Lang } from './i18n'
 import { Workspace } from './Workspace'
 import type { Scenario } from '../../shared/scenario'
 import { LiveView, type LiveSelection } from './LiveView'
 import { ScenarioEditor, TeachingStatus } from './ScenarioEditor'
-import { Tasks } from './Tasks'
+import { Tasks, type TaskBadge } from './Tasks'
 import { Activity } from './Activity'
 import { useDashboard } from './useDashboard'
 import { QuickOpen } from './QuickOpen'
@@ -28,6 +29,10 @@ function App(): React.JSX.Element {
   const [popup, setPopup] = useState<boolean | null>(null)
   const [blocked, setBlocked] = useState('')
   const [error, setError] = useState('')
+  const [taskBadge, setTaskBadge] = useState<TaskBadge>('idle')
+  const [railCollapsed, setRailCollapsed] = useState(
+    () => localStorage.getItem('personae:rail-collapsed') === '1'
+  )
   const { dashboard, refreshDashboard, dashboardError } = useDashboard()
   const request = useRef(0)
   const t = DICTS[lang],
@@ -83,6 +88,13 @@ function App(): React.JSX.Element {
     // configuration and bridge discovery are independent of page changes.
     let frame = 0
     const schedule = (): void => {
+      // Occluded Electron windows can suspend animation frames while a task tab opens.
+      if (document.hidden) {
+        cancelAnimationFrame(frame)
+        frame = 0
+        void list()
+        return
+      }
       if (!frame)
         frame = requestAnimationFrame(() => {
           frame = 0
@@ -132,6 +144,14 @@ function App(): React.JSX.Element {
         e.preventDefault()
         setQuick(true)
       }
+      if (e.key.toLowerCase() === 'b') {
+        e.preventDefault()
+        setRailCollapsed((prev) => {
+          const next = !prev
+          localStorage.setItem('personae:rail-collapsed', next ? '1' : '0')
+          return next
+        })
+      }
       const pane = panes[Number(e.key) - 1]
       if (pane) {
         e.preventDefault()
@@ -157,11 +177,37 @@ function App(): React.JSX.Element {
   const index = new Map(identities?.map((i) => [i.id, i.name]))
   const ready = !!info?.bridgePort
   return (
-    <div className="shell">
+    <div className={railCollapsed ? 'shell rail-collapsed' : 'shell'}>
       <aside className="rail">
         <div className="wordmark">
           <Mark />
           <strong>Personae</strong>
+          <button
+            type="button"
+            className="quiet rail-toggle"
+            title={
+              (railCollapsed
+                ? zh
+                  ? '展开导航栏'
+                  : 'Expand sidebar'
+                : zh
+                  ? '收起导航栏'
+                  : 'Collapse sidebar') +
+              ' · ' +
+              modKey +
+              'B'
+            }
+            aria-label={zh ? '切换主导航栏折叠' : 'Toggle navigation sidebar'}
+            onClick={() =>
+              setRailCollapsed((prev) => {
+                const next = !prev
+                localStorage.setItem('personae:rail-collapsed', next ? '1' : '0')
+                return next
+              })
+            }
+          >
+            {railCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+          </button>
         </div>
         <button
           className="launch"
@@ -185,6 +231,8 @@ function App(): React.JSX.Element {
               <Icon name={key} size={18} />
               <span>{names[key]}</span>
               {key === 'workspace' && waiting > 0 && <b className="attention">{waiting}</b>}
+              {key === 'tasks' && taskBadge === 'attention' && <b className="attention">1</b>}
+              {key === 'tasks' && taskBadge === 'running' && <i className="signal" />}
             </button>
           ))}
         </nav>
@@ -259,21 +307,18 @@ function App(): React.JSX.Element {
           </button>
         </footer>
       </aside>
-      <main className="desk">
-        <header className="page-top">
-          <div>
-            <h1 id="pane-title" tabIndex={-1}>
-              {names[view]}
-            </h1>
-            <p>
-              {view === 'workspace'
-                ? zh
-                  ? `已打开 ${open} 个身份 · ${sessions.length} 个控制会话`
-                  : `${open} open · ${sessions.length} session${sessions.length === 1 ? '' : 's'}`
-                : view === 'tasks'
+      <main className={view === 'tasks' ? 'desk desk-tasks' : 'desk'}>
+        {view !== 'tasks' && (
+          <header className="page-top">
+            <div>
+              <h1 id="pane-title" tabIndex={-1}>
+                {names[view]}
+              </h1>
+              <p>
+                {view === 'workspace'
                   ? zh
-                    ? '任务仅限所选标签页和站点。离开本页会取消任务并关闭麦克风。'
-                    : 'Tasks stay on one tab and site. Leaving this panel cancels the task and turns off the microphone.'
+                    ? `已打开 ${open} 个身份 · ${sessions.length} 个控制会话`
+                    : `${open} open · ${sessions.length} session${sessions.length === 1 ? '' : 's'}`
                   : view === 'live'
                     ? zh
                       ? '让多个身份接力完成任务，实时查看各角色的页面和验收结果。'
@@ -285,24 +330,25 @@ function App(): React.JSX.Element {
                       : zh
                         ? '选择要连接的 Agent，授权它使用本机浏览器。'
                         : 'Connect an agent to your local browser.'}
-            </p>
-          </div>
-          <div className="utilities">
-            <Appearance zh={zh} onError={setError} />
-            <button
-              className="quiet"
-              title={zh ? 'Switch to English' : '切换到中文'}
-              onClick={() => {
-                const next = zh ? 'en' : 'zh'
-                saveLang(next)
-                setLang(next)
-              }}
-            >
-              <Icon name="globe" />
-              {zh ? 'EN' : '中文'}
-            </button>
-          </div>
-        </header>
+              </p>
+            </div>
+            <div className="utilities">
+              <Appearance zh={zh} onError={setError} />
+              <button
+                className="quiet"
+                title={zh ? 'Switch to English' : '切换到中文'}
+                onClick={() => {
+                  const next = zh ? 'en' : 'zh'
+                  saveLang(next)
+                  setLang(next)
+                }}
+              >
+                <Icon name="globe" />
+                {zh ? 'EN' : '中文'}
+              </button>
+            </div>
+          </header>
+        )}
         {blocked && (
           <div role="status" className="popup-toast">
             {t.popupBlocked(blocked)}
@@ -367,11 +413,15 @@ function App(): React.JSX.Element {
                 refresh={refresh}
               />
             </div>
-            {view === 'tasks' && (
-              <div className="pane">
-                <Tasks identities={identities} zh={zh} openWorkspace={() => jump('workspace')} />
-              </div>
-            )}
+            <div className="pane" hidden={view !== 'tasks'} data-pane="tasks">
+              <Tasks
+                identities={identities}
+                zh={zh}
+                visible={view === 'tasks' && !quick && !editor}
+                openWorkspace={() => jump('workspace')}
+                onStatus={setTaskBadge}
+              />
+            </div>
             {view === 'live' && (
               <div className="pane">
                 <LiveView

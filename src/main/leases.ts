@@ -4,6 +4,7 @@ import type { Session } from '../shared/sessions'
 interface Lease extends Session {
   owner: string
   ttl: number
+  lifetime: AbortController
   generation: number
 }
 
@@ -66,6 +67,7 @@ export class Leases {
       startedAt: now,
       expiresAt: now + ttl,
       ttl,
+      lifetime: new AbortController(),
       generation: 0,
       queue: 0
     }
@@ -163,6 +165,7 @@ export class Leases {
     }
     this.busy.get(id)?.abort(Error('SESSION_INTERRUPTED'))
     this.observers.get(id)?.abort(Error('SESSION_INTERRUPTED'))
+    current.lifetime.abort()
     this.active.delete(id)
     this.next(id)
     return true
@@ -182,6 +185,8 @@ export class Leases {
     this.observers.get(id)?.abort(Error('SESSION_INTERRUPTED'))
     current.status = status
     current.reason = reason
+    current.lifetime.abort()
+    current.lifetime = new AbortController()
     current.generation++
     current.expiresAt = status === 'running' ? Date.now() + current.ttl : 0
     const state = this.state(id)
@@ -208,6 +213,14 @@ export class Leases {
 
   isBusy(id: string): boolean {
     return this.busy.has(id) || this.observers.has(id)
+  }
+
+  ownerSignal(id: string, owner: string): AbortSignal {
+    this.expire()
+    const lease = this.active.get(id)
+    if (!lease || lease.owner !== owner) throw Error('NOT_SESSION_OWNER')
+    this.assertCurrent(lease)
+    return lease.lifetime.signal
   }
 
   assertCurrent(lease: Lease): void {

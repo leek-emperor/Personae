@@ -89,6 +89,8 @@ try {
     other = createClient()
   const call = (name, args = {}) => agent.call(name, { identity: 'a', ...args })
   await Promise.all([call('open_identity'), other.call('open_identity', { identity: 'b' })])
+  assert.deepEqual(await call('agent_status'), [])
+  await assert.rejects(other.agentStatus({ identity: 'a' }), /NOT_SESSION_OWNER/)
   await assert.rejects(other.call('snapshot', { identity: 'a' }), /SESSION_BUSY/)
   const abort = new AbortController()
   const cancelled = assert.rejects(

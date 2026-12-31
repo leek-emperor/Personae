@@ -25,6 +25,7 @@ const visible = new Set([
   'act',
   'load_skill',
   'plan_receipt',
+  'acquire_session',
   'release_session'
 ])
 const pending = new Map()
@@ -56,9 +57,9 @@ async function handle({ id, method, params }) {
           instructions: discoveryOnly
             ? 'Discovery only. Run doctor and list_identities. Page details and automation are unavailable.'
             : (compact
-                ? 'Call load_skill with section "scenario" for role handoffs, "parallel" for replicas or an exact tool name to reveal it. '
+                ? 'Call load_skill with section "browser" for operating rules, "agents" for delegation, "scenario" for role handoffs, "parallel" for replicas or an exact tool name to reveal it. '
                 : '') +
-              'Run doctor once, then list_identities. Pin identity and target. Use act for one identity, parallel for one shared plan, run_scenario for different roles. Pair @eN with snapshotId. Release sessions. For help use load_skill with section "personae".'
+              'Load the browser section of load_skill for account and tab rules, agents for delegation. Run doctor once, then list_identities. Pin identity and target. Use act for one identity, parallel for one shared plan, run_scenario for different roles. Pair @eN with snapshotId. Release sessions. For help use load_skill with section "personae".'
         }
       })
     }

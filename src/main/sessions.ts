@@ -38,6 +38,10 @@ function policy(id: string): Permissions {
   return permissions.get(id) ?? (invalidSettings ? { ...defaults, enabled: false } : defaults)
 }
 
+export function ownerSignal(id: string, client: string): AbortSignal {
+  return leases.ownerSignal(id, client)
+}
+
 export function isAgentEnabled(id: string): boolean {
   return policy(id).enabled
 }

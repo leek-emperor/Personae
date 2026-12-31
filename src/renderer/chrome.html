@@ -667,6 +667,15 @@
         const list = $('tabList')
         $('switcher').hidden = s.tabs.length < 2
         $('tabCount').textContent = s.tabs.length
+        const full = s.tabs.length >= s.tabLimit
+        $('new').disabled = full
+        $('reopen').disabled = full
+        const shortcut = navigator.platform.includes('Mac') ? '⌘T' : 'Ctrl+T'
+        $('new').title = full
+          ? s.lang === 'zh'
+            ? '每个身份最多打开 ' + s.tabLimit + ' 个标签页'
+            : 'Limit of ' + s.tabLimit + ' tabs per identity'
+          : T.add + ' (' + shortcut + ')'
         let position = 0
         for (const tab of s.tabs) {
           const item = existing.get(tab.tabId) || document.createElement('div')

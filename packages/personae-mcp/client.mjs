@@ -97,6 +97,8 @@ function readBridge(file = findBridge()) {
   return info
 }
 const guide = {
+  agents:
+    'Delegate independent tasks on explicit tabs. Keep the same lease. Check agent_status before release. Follow up with message_agent or interrupt_agent.',
   scenario:
     'Check doctor.capabilities.scenario=1. Call run_scenario with {"runId":"orders-1","scenario":{"name":"Orders","roles":{"shop":{"identity":"work","target":"tab-1"},"buyer":{"identity":"test","target":"tab-2"}},"steps":[{"id":"read","role":"shop","commands":[{"name":"get_text","args":{"ref":"#order"},"as":"number"}]},{"id":"verify","role":"buyer","dependsOn":["read"],"commands":[{"name":"wait_for","args":{"text":"${read.number}"}}]}]}}. Use distinct open IDs. Independent roles run concurrently. Step alternatives: commands or skillId with params. Use ${input.key} from scenario.inputs for form values. Omit inputs before saving. Use same client and runId for get_scenario and control_scenario. Check unverified actions on the page.',
   parallel:
@@ -120,6 +122,18 @@ const guide = {
 }
 function loadSkill(section = '') {
   const q = section.trim().toLowerCase()
+  if (q === 'browser' || q === 'agents') {
+    const source = readFileSync(join(here, 'skills', 'personae', 'SKILL.md'), 'utf8')
+    const rules = source.split('## Connect and run')[0]
+    return q === 'browser'
+      ? rules
+      : {
+          guide: source.split('## Delegate within a lease')[1].split('## Recovery')[0],
+          tools: catalog
+            .filter((t) => t.group === 'Agents')
+            .map((t) => ({ name: t.name, ...t.inputSchema }))
+        }
+  }
   if (q === 'personae') return readFileSync(join(here, 'skills', 'personae', 'SKILL.md'), 'utf8')
   if (q === 'collect') return { guide: guide.collect, args: collectArgs }
   if (q === 'plan') return { guide: guide.plan, commands: planNames }
@@ -145,7 +159,7 @@ function loadSkill(section = '') {
     )
     .map((t) => ({ name: t.name, ...t.inputSchema }))
   return {
-    sections: [...Object.keys(guide), 'personae'],
+    sections: [...Object.keys(guide), 'browser', 'personae'],
     guide: Object.fromEntries(entries),
     tools
   }
@@ -261,6 +275,32 @@ function bindTab(session, target) {
     watch: (options = {}) => session.watch({ ...options, target })
   }
 }
+// The desktop can bind a checked transport to an already-owned lease.
+export function sessionFromTransport(identity, call) {
+  const session = {
+    ...methods('session', call),
+    identity,
+    call: call,
+    tab: (target) => bindTab(session, target),
+    // A receipt belongs to this owner, even after cancellation or release.
+    receipt: (runId, options) => call('plan_receipt', { runId }, options),
+    async *watch({ target, visual = false, timeoutMs = 5000, signal, limit = 60 }) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
+        throw new PersonaeError('INVALID_WATCH_LIMIT')
+      let since
+      for (let i = 0; i < limit; i++) {
+        const update = await session.watchPage(
+          { target, visual, timeoutMs, ...(since ? { since } : {}) },
+          { signal }
+        )
+        since = update.cursor
+        if (update.changed) yield update
+      }
+    },
+    batch: (commands, scope = {}) => session.act({ ...scope, commands })
+  }
+  return session
+}
 async function scoped(config, identity, work, options = {}) {
   // A new owner prevents accidentally releasing an existing caller's lease.
   const owner = createClient({ clientName: config.clientName, bridgeFile: config.bridgeFile })
@@ -292,28 +332,8 @@ async function scoped(config, identity, work, options = {}) {
           : (signal ?? options?.signal)
       return owner.call(name, { ...args, identity }, { signal: requestSignal })
     }
-    const session = {
-      ...methods('session', call),
-      identity,
-      call: call,
-      tab: (target) => bindTab(session, target),
-      // A receipt belongs to this owner, even after cancellation or release.
-      receipt: (runId, options) => owner.planReceipt({ identity, runId }, options),
-      async *watch({ target, visual = false, timeoutMs = 5000, signal, limit = 60 }) {
-        if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
-          throw new PersonaeError('INVALID_WATCH_LIMIT')
-        let since
-        for (let i = 0; i < limit; i++) {
-          const update = await session.watchPage(
-            { target, visual, timeoutMs, ...(since ? { since } : {}) },
-            { signal }
-          )
-          since = update.cursor
-          if (update.changed) yield update
-        }
-      },
-      batch: (commands, scope = {}) => session.act({ ...scope, commands })
-    }
+    const session = sessionFromTransport(identity, call)
+    session.receipt = (runId, options) => owner.planReceipt({ identity, runId }, options)
     result = await work(session)
   } catch (err) {
     active = false

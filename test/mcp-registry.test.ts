@@ -72,3 +72,18 @@ test('release workflow skips an existing npm version so it can repair secondary 
   )
   assert.match(workflow, /npm version already exists; skipping npm publish/)
 })
+
+test('shipped skill covers every command and shares browser rules with compact clients', async () => {
+  const { catalog, createClient } = await import('../packages/personae-mcp/client.mjs')
+  const client = createClient()
+  const skill = String(await client.loadSkill({ section: 'personae' }))
+  const browser = String(await client.loadSkill({ section: 'browser' }))
+  assert.ok(browser.includes('10 tabs'))
+  assert.ok(skill.startsWith(browser))
+  for (const tool of catalog) assert.ok(skill.includes('`' + tool.name + '('), tool.name)
+  const compact = (await client.loadSkill({ section: 'agents' })) as { tools: { name: string }[] }
+  assert.deepEqual(
+    compact.tools.map((t) => t.name),
+    catalog.filter((t) => t.group === 'Agents').map((t) => t.name)
+  )
+})

@@ -5,6 +5,7 @@ import {
   catalog
 } from '../../packages/personae-mcp/catalog.mjs'
 import { app } from 'electron'
+import { loadBrowserSdk } from './browser-sdk'
 import http from 'http'
 import { join } from 'path'
 import { existsSync } from 'fs'
@@ -98,6 +99,7 @@ export async function startAgentBridge(): Promise<number> {
           version: app.getVersion(),
           capabilities: {
             commands: catalog.map((t) => t.name),
+            agents: 1,
             plan: 1,
             parallel: 1,
             scenario: 1,
@@ -122,6 +124,10 @@ export async function startAgentBridge(): Promise<number> {
         if (typeof clientId !== 'string' || !clientId || clientId.length > 160)
           throw Error('INVALID_CLIENT')
         validateArgs(name, args ?? {})
+        if (name === 'load_skill') {
+          const sdk = await loadBrowserSdk()
+          return sendJson(res, 200, { result: await sdk.createClient().loadSkill(args ?? {}) })
+        }
         const disconnect = new AbortController()
         res.once('close', () => {
           if (!res.writableEnded) disconnect.abort(Error('CLIENT_DISCONNECTED'))

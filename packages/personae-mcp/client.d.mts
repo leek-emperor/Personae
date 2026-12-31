@@ -98,6 +98,15 @@ export interface Tab {
   suspended: boolean
   loading?: boolean
 }
+export type WorkerStatus = {
+  id: string
+  goal: string
+  target: string
+  state: 'running' | 'done' | 'blocked' | 'cancelled' | 'timeout' | 'budget'
+  step: number
+  message?: string
+  fullResultPath?: string
+}
 export interface SessionStatus {
   identity: string
   clientName: string
@@ -179,6 +188,11 @@ export interface KnownOutputs {
     name?: string
     avatar?: string
   }
+  spawn_agent: WorkerStatus
+  agent_status: WorkerStatus[]
+  message_agent: WorkerStatus
+  wait_agent: WorkerStatus
+  interrupt_agent: WorkerStatus
   list_tabs: Tab[]
   create_tab: Tab
   activate_tab: Tab
@@ -442,6 +456,12 @@ export declare class PersonaeError extends Error {
   readonly hint?: string
   constructor(error: Error | string)
 }
+type Invoke = (
+  name: ToolName,
+  args?: Record<string, unknown>,
+  options?: CallOptions
+) => Promise<unknown>
+export declare function sessionFromTransport(identity: string, call: Invoke): BrowserSession
 /** Use one client per independent task. Calls never retry failed mutations. */
 export declare function createClient({
   clientId,

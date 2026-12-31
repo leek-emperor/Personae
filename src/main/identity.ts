@@ -4,6 +4,7 @@ import { join, dirname } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { IdentityHost } from './identity-host'
 import { setBoostEnabled, stopBoost } from './background-speed'
+import { MAX_TABS } from '../../packages/personae-harness/src/tab-routing.mjs'
 import { TabWorkspace, webUrl } from './workspace'
 import { identityColor } from '../shared/colors'
 import type { IdentityPreferences, TabState, ToolbarAction, ToolbarStatus } from '../shared/tabs'
@@ -89,6 +90,7 @@ class IdentityManager {
   private dashboard?: BrowserWindow
   private createDetached?: DetachedFactory
   private active: string | null = null
+  private docked: string | null = null
   /** 顶栏视图（本地 chrome.html） */
   private chromes = new Map<string, WebContentsView>()
   private workspaces = new Map<string, TabWorkspace>()
@@ -295,6 +297,13 @@ class IdentityManager {
     return workspace.page(target)
   }
 
+  async createTaskTab(id: string, url?: string): Promise<TabState> {
+    const workspace = this.workspaces.get(id)
+    const identity = this.identities.get(id)
+    if (!workspace || !identity) throw Error('IDENTITY_NOT_OPEN')
+    return workspace.create(url ?? identity.homeUrl, true)
+  }
+
   async command(name: string, args: Record<string, unknown>): Promise<unknown> {
     const id = String(args.identity)
     const identity = this.identities.get(id)
@@ -405,6 +414,61 @@ class IdentityManager {
     this.active = null
   }
 
+  undock(): void {
+    if (!this.docked) return
+    const id = this.docked
+    this.docked = null
+    const host = this.hosts.get(id)
+    if (!host) return
+    host.setDock(null)
+    if (this.active !== id && host.window === this.dashboard) {
+      host.contentView.setVisible(false)
+    } else {
+      host.layout()
+    }
+  }
+
+  async dock(
+    id: string,
+    target: string | undefined,
+    rect: Electron.Rectangle,
+    attachIfDetached = false
+  ): Promise<boolean> {
+    if (!this.dashboard || this.dashboard.isDestroyed() || this.active !== null) return false
+    if (!this.identities.has(id)) return false
+    let host = this.hosts.get(id)
+    if (!host || host.window.isDestroyed()) {
+      await this.openWindow(id)
+      this.hideActive()
+      host = this.hosts.get(id)
+    }
+    if (!host || host.window.isDestroyed()) return false
+    if (host.window !== this.dashboard) {
+      if (!attachIfDetached) return false
+      const previous = host.window
+      setBoostEnabled(previous, false)
+      this.workspaces.get(id)?.moveTo(this.dashboard)
+      previous.destroy()
+    }
+    if (this.docked && this.docked !== id) this.undock()
+    if (target) {
+      try {
+        const ws = this.workspaces.get(id)
+        const currentList = ws?.list() ?? []
+        const activeTab = currentList.find((t) => t.active)
+        if (ws && activeTab?.tabId !== target && currentList.some((t) => t.tabId === target)) {
+          ws.activate(target)
+        }
+      } catch {
+        // Ignore stale tab id during transition
+      }
+    }
+    this.docked = id
+    host.setDock(rect)
+    this.pushers.get(id)?.()
+    return true
+  }
+
   showDashboard(): void {
     this.hideActive()
     if (this.dashboard && !this.dashboard.isDestroyed()) this.dashboard.webContents.focus()
@@ -427,6 +491,7 @@ class IdentityManager {
 
   private present(id: string, host: IdentityHost): void {
     if (host.window === this.dashboard) {
+      this.undock()
       if (this.active !== id) this.hideActive()
       this.active = id
     }
@@ -439,6 +504,7 @@ class IdentityManager {
   detach(id: string): void {
     const host = this.hosts.get(id)
     if (!host) throw Error('IDENTITY_NOT_OPEN')
+    if (this.docked === id) this.undock()
     if (host.window === this.dashboard) {
       const win = this.standalone(id)
       if (this.active === id) this.hideActive()
@@ -464,29 +530,35 @@ class IdentityManager {
    * 打开（或聚焦）该身份的窗口。
    * 返回时 targetId 已解析完成，保证调用方拿到的映射可直接给 agent 用。
    */
-  async openWindow(id: string): Promise<IdentityState> {
+  async openWindow(id: string, background = false): Promise<IdentityState> {
     const pending = this.opening.get(id)
     if (pending) {
+      if (background) return pending
       const host = this.hosts.get(id)
       if (host) this.present(id, host)
+      else {
+        await pending
+        const opened = this.hosts.get(id)
+        if (opened) this.present(id, opened)
+      }
       return pending
     }
-    const task = this.ensureWindow(id)
+    const task = this.ensureWindow(id, background)
     this.opening.set(id, task)
     try {
       return await task
     } finally {
-      this.opening.delete(id)
+      if (this.opening.get(id) === task) this.opening.delete(id)
     }
   }
 
-  private async ensureWindow(id: string): Promise<IdentityState> {
+  private async ensureWindow(id: string, background: boolean): Promise<IdentityState> {
     const identity = this.identities.get(id)
     if (!identity) throw new Error(`身份不存在: ${id}`)
 
     const existing = this.hosts.get(id)
     if (existing && !existing.window.isDestroyed()) {
-      this.present(id, existing)
+      if (!background) this.present(id, existing)
       return this.list().find((x) => x.id === id)!
     }
 
@@ -498,6 +570,8 @@ class IdentityManager {
     identity.lastUsedAt = Date.now()
     void this.persist().catch(() => undefined)
 
+    if (background && (!this.dashboard || this.dashboard.isDestroyed()))
+      throw Error('DASHBOARD_CLOSED')
     const host = new IdentityHost(this.dashboard ?? this.standalone(id), () => this.closeWindow(id))
     this.hosts.set(id, host)
 
@@ -555,6 +629,7 @@ class IdentityManager {
       if (win !== this.dashboard) win.setTitle(identity.name + ' — ' + wc.getTitle())
       chrome.webContents.send('chrome:state', {
         tabs: workspace.list(),
+        tabLimit: MAX_TABS,
         theme: this.theme,
         failure: workspace.failure,
         canReopen: workspace.canReopen,
@@ -576,7 +651,9 @@ class IdentityManager {
     }
     this.pushers.set(id, pushState)
 
-    this.present(id, host)
+    // Give Chromium a viewport without covering the task pane or taking focus.
+    if (background) host.layout(true)
+    else this.present(id, host)
 
     // 顶栏与内容并行加载
     const chromeHtml =
@@ -625,7 +702,9 @@ class IdentityManager {
   private dispose(id: string): void {
     const host = this.hosts.get(id)
     if (!host) return
+    if (this.docked === id) this.docked = null
     this.hosts.delete(id)
+    this.opening.delete(id)
     host.unmount()
     if (this.active === id) this.active = null
     this.pushers.delete(id)

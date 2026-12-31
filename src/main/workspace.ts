@@ -1,3 +1,4 @@
+import { MAX_TABS } from '../../packages/personae-harness/src/tab-routing.mjs'
 import type { IdentityHost } from './identity-host'
 import { watchDialogs } from './page-context'
 import { app, BrowserWindow, WebContentsView, type WebContents } from 'electron'
@@ -67,6 +68,7 @@ export class TabWorkspace {
     return this.closedUrls.length > 0
   }
   reopen(): void {
+    if (this.tabs.size >= MAX_TABS) return
     const url = this.closedUrls.pop()
     if (url) void this.create(url).catch(() => undefined)
   }
@@ -135,6 +137,7 @@ export class TabWorkspace {
     })
   }
   newTab(): void {
+    if (this.tabs.size >= MAX_TABS) return
     void this.create(this.identity.homeUrl).catch(() => undefined)
     this.hooks.focusAddress()
   }
@@ -267,6 +270,7 @@ export class TabWorkspace {
   }
 
   async create(raw: string, background = false, opener?: string): Promise<TabState> {
+    if (this.tabs.size >= MAX_TABS) throw Error('TAB_LIMIT')
     const url = webUrl(raw)
     if (this.host.window.isDestroyed()) throw new Error('WINDOW_CLOSED')
     const view = new WebContentsView({

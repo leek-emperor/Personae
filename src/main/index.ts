@@ -20,7 +20,7 @@ import {
   bridgeFilePath,
   agentBrowserPath
 } from './agent-bridge'
-import { getMcpSetupInfo, changeHost, verifyMcp } from './mcp-setup'
+import { getMcpSetupInfo, changeHost, verifyMcp, refreshManagedSkills } from './mcp-setup'
 
 // 必须在 app ready 之前开启 CDP —— 命令行 switch 只在启动时生效
 const debugPort = process.env.PERSONAE_DEBUG_CDP === '1'
@@ -237,6 +237,7 @@ app.whenReady().then(async () => {
   })
 
   setupSessions()
+  if (app.isPackaged) void refreshManagedSkills()
   setupRemote((name, args, id, label) => dispatch(name, args, 'remote:' + id, label))
   registerIpc()
   // 身份窗口顶栏的导航 IPC（后退/前进/刷新/主页/地址栏）

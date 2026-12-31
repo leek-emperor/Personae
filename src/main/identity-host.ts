@@ -5,6 +5,7 @@ const TITLE_BAR = 42
 /** One movable native view per identity. Its children stay mounted across window changes. */
 export class IdentityHost {
   readonly contentView = new View()
+  private dockRect: Electron.Rectangle | null = null
 
   constructor(
     public window: BrowserWindow,
@@ -15,13 +16,26 @@ export class IdentityHost {
   }
 
   moveTo(next: BrowserWindow): void {
+    this.dockRect = null
     this.window.contentView.removeChildView(this.contentView)
     this.window = next
     next.contentView.addChildView(this.contentView)
   }
 
-  layout(): void {
-    if (this.window.isDestroyed() || !this.contentView.getVisible()) return
+  setDock(rect: Electron.Rectangle | null): void {
+    this.dockRect = rect
+    if (rect) {
+      this.contentView.setVisible(true)
+      this.layout()
+    }
+  }
+
+  layout(includeHidden = false): void {
+    if (this.window.isDestroyed() || (!includeHidden && !this.contentView.getVisible())) return
+    if (this.dockRect) {
+      this.contentView.setBounds(this.dockRect)
+      return
+    }
     const { width, height } = this.window.getContentBounds()
     this.contentView.setBounds({
       x: 0,

@@ -37,6 +37,15 @@
 .wordmark svg {
   width: 24px;
 }
+.wordmark .rail-toggle {
+  margin-left: auto;
+  padding: 5px;
+  min-height: 28px;
+  color: var(--dim);
+}
+.wordmark .rail-toggle:hover {
+  color: var(--fg);
+}
 .rail .launch {
   background: var(--panel);
   font-size: var(--text-small);
@@ -47,6 +56,7 @@
 }
 .rail .launch kbd,
 .rail nav b,
+.rail nav .signal,
 .block-switch {
   margin-left: auto;
 }
@@ -174,6 +184,20 @@
   min-width: 0;
   max-width: 1320px;
   padding: 32px clamp(18px, 2.8vw, 38px) 56px;
+}
+.desk.desk-tasks {
+  max-width: none;
+  padding: 0;
+  height: calc(100vh - 42px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.desk.desk-tasks > .pane[data-pane='tasks'] {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  animation: none;
 }
 .page-top,
 .utilities,
@@ -461,6 +485,48 @@
   display: flex;
   margin: 16px auto;
 }
+.shell.rail-collapsed {
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+.shell.rail-collapsed .rail {
+  padding: 18px 9px 12px;
+}
+.shell.rail-collapsed .rail .wordmark {
+  padding: 2px 0 20px;
+  justify-content: center;
+}
+.shell.rail-collapsed .rail .wordmark > svg,
+.shell.rail-collapsed .rail :is(nav, footer, .launch) span,
+.shell.rail-collapsed .rail strong,
+.shell.rail-collapsed .rail kbd,
+.shell.rail-collapsed .rail .session-rail,
+.shell.rail-collapsed .rail .block-switch {
+  display: none;
+}
+.shell.rail-collapsed .rail .wordmark .rail-toggle {
+  margin: 0;
+}
+.shell.rail-collapsed .rail nav button,
+.shell.rail-collapsed .rail footer button,
+.shell.rail-collapsed .rail .launch {
+  justify-content: center;
+}
+.shell.rail-collapsed .rail footer {
+  margin-top: auto;
+}
+.shell.rail-collapsed .rail nav button {
+  position: relative;
+}
+.shell.rail-collapsed .rail .attention {
+  position: absolute;
+  top: 0;
+  right: -2px;
+}
+.shell.rail-collapsed .rail nav .signal {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+}
 @media (max-width: 970px) {
   .shell {
     grid-template-columns: 64px minmax(0, 1fr);
@@ -491,6 +557,11 @@
     position: absolute;
     top: 0;
     right: -2px;
+  }
+  .rail nav .signal {
+    position: absolute;
+    top: 4px;
+    right: 2px;
   }
   .desk {
     padding: 22px 18px 38px;

@@ -216,7 +216,8 @@ const changing = new Set<string>()
 export async function changeHost(
   key: Host,
   kind: SetupTarget,
-  op: 'install' | 'remove' | 'restore'
+  op: 'install' | 'remove' | 'restore',
+  expected?: string
 ): Promise<InstallResult> {
   const profiles = adapters()
   if (
@@ -232,6 +233,7 @@ export async function changeHost(
   changing.add(path)
   try {
     const raw = await readLocal(path)
+    if (expected !== undefined && raw !== expected) throw Error('Skill changed during update')
     const receipt = receiptPath(key, kind, path)
     let next: string | undefined
     if (op === 'restore') {
@@ -250,6 +252,13 @@ export async function changeHost(
     if (raw === next) return { ok: true, path, action: 'unchanged' }
     const backup = raw === undefined ? undefined : await backupBefore(receipt, raw, next)
     await replace(path, raw, next)
+    if (kind === 'skill') {
+      const marker = receipt + '.managed'
+      await mkdir(dirname(marker), { recursive: true, mode: 0o700 })
+      if (op === 'install' && next) await replace(marker, await readLocal(marker), digest(next))
+      else if (op === 'restore') await replace(marker, await readLocal(marker), 'restored')
+      else await rm(marker, { force: true })
+    }
     if (op === 'restore' || raw === undefined) await rm(receipt, { force: true }).catch(() => {})
     const action =
       op === 'remove'
@@ -274,6 +283,33 @@ export async function changeHost(
     }
   } finally {
     changing.delete(path)
+  }
+}
+
+// Track exact installed bytes. A user edit, deleted file or symlink opts out.
+export async function refreshManagedSkills(): Promise<void> {
+  const profiles = adapters()
+  for (const key of Object.keys(profiles) as Host[]) {
+    const path = profiles[key].skillPath
+    if (!path) continue
+    try {
+      const raw = await readLocal(path)
+      if (!raw) continue
+      const receipt = receiptPath(key, 'skill', path)
+      const installed = await readLocal(receipt + '.managed')
+      const legacy = 'd3e20fd3fabf84ddc5f2fea375859909006c03b83549a8d6fb446ebd2aeae4cf'
+      if (digest(raw) !== (installed ?? legacy)) {
+        if (!installed && raw === (await bundledSkill())) {
+          await mkdir(dirname(receipt), { recursive: true, mode: 0o700 })
+          await replace(receipt + '.managed', undefined, digest(raw))
+        }
+        continue
+      }
+      const result = await changeHost(key, 'skill', 'install', raw)
+      if (!result.ok) console.warn('Skill update skipped', key)
+    } catch {
+      console.warn('Skill update unavailable', key)
+    }
   }
 }
 

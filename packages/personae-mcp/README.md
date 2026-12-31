@@ -8,6 +8,19 @@ Select a [supported client](#desktop-setup) in Connections and click Configure, 
 
 ## Portable Agent Skill
 
+Use `load_skill` section `browser` for account selection, tab reuse, safe handoff and recovery. Section `agents` exposes delegated work in compact mode. Use the same client and lease for the whole task. The desktop requests confirmation before sending page data to a configured provider.
+
+```js
+await client.withSession('work', async (session) => {
+  const { id } = await session.spawnAgent({ target: 'tab-12', model: 'custom', goal: 'Read the visible delivery date' })
+  let worker
+  do {
+    worker = await session.waitAgent({ id })
+  } while (worker.state === 'running')
+  console.log(worker.state, worker.message)
+})
+```
+
 Copy the [personae skill directory](skills/personae/SKILL.md) into your agent's skill search path. The desktop also ships it under `Resources/skills/personae/`. A host without skill discovery can call `load_skill` with `{"section":"personae"}` over MCP to read the same Markdown. The CLI returns the Markdown as a JSON string via `personae load_skill --section personae`. Use `list_skills` for recorded browser workflows.
 
 The agent needs local tool access under the same OS account. With a matching package installed, launch `personae-mcp` as a stdio subprocess or use the CLI below. Neither path requires editing client configuration. Keep the same MCP process or CLI session for the whole task.
